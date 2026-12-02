@@ -39,12 +39,12 @@ final class Dress {
     private int mode = -1;          // 0 standing, 1 sneaking, 2 hidden
     private float shownHeight = -1f;
 
-    /** Chooses what is worn: a dress style (-1 = none) and/or handcuffs. Rebuilt on the next update if it changed. */
-    void configure(int style, boolean cuffs) {
-        int k = (style + 1) * 2 + (cuffs ? 1 : 0);
+    /** Chooses what is worn: a dress style (-1 = none), handcuffs and/or a blindfold. Rebuilt on the next update if it changed. */
+    void configure(int style, boolean cuffs, boolean blind) {
+        int k = ((style + 1) * 2 + (cuffs ? 1 : 0)) * 2 + (blind ? 1 : 0);
         if (k == key) return;
         key = k;
-        parts = DressStyles.outfit(style, cuffs);
+        parts = DressStyles.outfit(style, cuffs, blind);
         remove();
     }
 

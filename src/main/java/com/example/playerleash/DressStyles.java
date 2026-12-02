@@ -90,16 +90,23 @@ final class DressStyles {
             new Part(Material.IRON_BLOCK, 0.094f, 0.084f, 0.160f, 0.040f, 0.045f, 0.045f, SKIRT),
     };
 
+    /** Blindfold: a black band across the eyes. */
+    static final Part[] BLIND = {
+        new Part(Material.BLACK_CONCRETE, 0.000f, 1.640f, 0.000f, 0.540f, 0.140f, 0.540f, HEAD),
+    };
+
     private static final Map<Integer, Part[]> OUTFITS = new HashMap<>();
 
-    /** The pieces for a dress style (-1 = no dress), with or without handcuffs. */
-    static Part[] outfit(int style, boolean cuffs) {
-        return OUTFITS.computeIfAbsent((style + 1) * 2 + (cuffs ? 1 : 0), k -> {
+    /** The pieces for a dress style (-1 = no dress), with or without handcuffs and blindfold. */
+    static Part[] outfit(int style, boolean cuffs, boolean blind) {
+        return OUTFITS.computeIfAbsent(((style + 1) * 2 + (cuffs ? 1 : 0)) * 2 + (blind ? 1 : 0), k -> {
             Part[] dress = style >= 0 ? STYLES[style] : new Part[0];
-            Part[] extra = cuffs ? CUFFS : new Part[0];
-            Part[] all = new Part[dress.length + extra.length];
+            Part[] a = cuffs ? CUFFS : new Part[0];
+            Part[] b = blind ? BLIND : new Part[0];
+            Part[] all = new Part[dress.length + a.length + b.length];
             System.arraycopy(dress, 0, all, 0, dress.length);
-            System.arraycopy(extra, 0, all, dress.length, extra.length);
+            System.arraycopy(a, 0, all, dress.length, a.length);
+            System.arraycopy(b, 0, all, dress.length + a.length, b.length);
             return all;
         });
     }

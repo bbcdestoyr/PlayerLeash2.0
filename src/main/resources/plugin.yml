@@ -13,6 +13,10 @@ commands:
     description: Disown your pet(s). Pets can only free themselves if the config allows it.
     usage: /unleash [player]
     permission: playerleash.use
+  pets:
+    description: List your pets and teleport them to you, or yourself to them.
+    usage: /pets
+    permission: playerleash.use
   petremote:
     description: Get the Pet Controller remote back.
     usage: /petremote

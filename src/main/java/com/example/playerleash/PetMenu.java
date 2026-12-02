@@ -39,6 +39,10 @@ final class PetMenu implements InventoryHolder {
     static final int SLOT_COME = 30;
     static final int SLOT_CARRY = 31;
     static final int SLOT_CUFF_FX = 32;
+    static final int SLOT_STAY = 33;
+    static final int SLOT_HEEL = 34;
+    static final int SLOT_BELL = 37;
+    static final int SLOT_BLIND = 38;
     static final int SLOT_RELEASE = 40;
 
     final Kind kind;
@@ -148,6 +152,32 @@ final class PetMenu implements InventoryHolder {
         inv.setItem(SLOT_CUFF_FX, item(Material.IRON_CHAIN, data.cuffEffects ? "Cuff effects: ON" : "Cuff effects: OFF",
                 data.cuffEffects ? NamedTextColor.GREEN : NamedTextColor.GRAY,
                 "While cuffed they can't use items,", "drop things or open inventories.", "Click to toggle."));
+
+        boolean busy = data.freeWill || data.cage != null;
+        if (busy) {
+            String why = data.cage != null ? "Locked while caged." : "Locked while free will is on.";
+            inv.setItem(SLOT_STAY, item(Material.GRAY_DYE, "Stay area", NamedTextColor.DARK_GRAY, why));
+            inv.setItem(SLOT_HEEL, item(Material.GRAY_DYE, "Heel", NamedTextColor.DARK_GRAY, why));
+        } else {
+            if (data.stay) {
+                inv.setItem(SLOT_STAY, item(Material.RED_BED, "Stay area: ON (" + Pet.STAY_RADII[data.stayRadiusIdx] + " blocks)",
+                        NamedTextColor.GREEN, "They can't go further than that from the spot.",
+                        "Click to turn off.", "Right-click to change the size."));
+            } else {
+                inv.setItem(SLOT_STAY, item(Material.RED_BED, "Stay area: OFF", NamedTextColor.GRAY,
+                        "Click to set the area where they are now.", "Takes the rope off.",
+                        "Right-click to change the size (" + Pet.STAY_RADII[data.stayRadiusIdx] + " blocks)."));
+            }
+            inv.setItem(SLOT_HEEL, item(Material.BONE, data.heel ? "Heel: ON" : "Heel: OFF",
+                    data.heel ? NamedTextColor.GREEN : NamedTextColor.GRAY,
+                    "They follow you a few blocks behind.", "Takes the rope off.", "Click to toggle."));
+        }
+        inv.setItem(SLOT_BELL, item(Material.BELL, data.bell ? "Bell: ON" : "Bell: OFF",
+                data.bell ? NamedTextColor.GREEN : NamedTextColor.GRAY,
+                "A jingle whenever they move.", "Click to toggle."));
+        inv.setItem(SLOT_BLIND, item(Material.BLACK_DYE, data.blind ? "Blindfold: ON" : "Blindfold: OFF",
+                data.blind ? NamedTextColor.GREEN : NamedTextColor.GRAY,
+                "A band over the eyes and a dark screen.", "Click to toggle."));
 
         String styleName = DressStyles.NAMES[data.dressStyle];
         if (data.dressOn) {

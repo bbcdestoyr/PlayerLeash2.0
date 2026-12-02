@@ -49,6 +49,23 @@ final class Pet {
     /** While cuffed (and this is on) the pet can't use items, drop things or open inventories. */
     boolean cuffEffects = true;
 
+    /** Stay area: the pet may not wander further than stayRadius() from stayLoc. */
+    boolean stay;
+    org.bukkit.Location stayLoc;
+    int stayRadiusIdx = 1;
+    static final int[] STAY_RADII = {5, 10, 20, 40};
+
+    /** Heel mode: the pet follows the owner without a rope. */
+    boolean heel;
+    boolean heelMoving;
+
+    /** Bell: jingles when the pet moves. */
+    boolean bell;
+    long lastBellTick;
+
+    /** Blindfold: a band across the eyes and the screen goes dark. */
+    boolean blind;
+
     /** Pet is riding on the owner. */
     boolean carried;
 

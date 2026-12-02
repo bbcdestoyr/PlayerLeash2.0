@@ -72,7 +72,9 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
     private record Bond(UUID masterId, UUID petId, String petName, String masterName,
                         boolean leashed, boolean freeWill, boolean dress, int dressStyle,
                         boolean cuffed, boolean noBreak, boolean noAttack, int cageSize, int cageMat,
-                        int leashLevel, int speedLevel, boolean cuffEffects) {}
+                        int leashLevel, int speedLevel, boolean cuffEffects,
+                        String stayWorld, double sx, double sy, double sz, int stayRadius,
+                        boolean heel, boolean bell, boolean blind) {}
 
     private NamespacedKey anchorKey;
     private NamespacedKey remoteKey;
@@ -155,6 +157,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         switch (name) {
             case "leash" -> handleLeashCommand(player, args);
             case "unleash" -> handleUnleashCommand(player, args);
+            case "pets" -> handlePetsCommand(player, args);
             case "petremote" -> {
                 if (petsOf(player.getUniqueId()).isEmpty()) {
                     send(player, "<red>You have no pets.");
@@ -166,6 +169,70 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             default -> { return false; }
         }
         return true;
+    }
+
+    private String status(Pet p) {
+        List<String> s = new ArrayList<>();
+        s.add(p.freeWill ? "free will" : p.leashed ? "leashed" : "walking free");
+        if (p.cage != null) s.add("caged " + p.cage.size() + "x" + p.cage.size());
+        if (p.sitting) s.add("sitting");
+        if (p.carried) s.add("carried");
+        if (p.heel) s.add("heel");
+        if (p.stay) s.add("stay area");
+        if (p.cuffed) s.add("cuffed");
+        if (p.blind) s.add("blindfolded");
+        return String.join(", ", s);
+    }
+
+    private void handlePetsCommand(Player player, String[] args) {
+        UUID me = player.getUniqueId();
+        if (args.length == 2 && (args[0].equalsIgnoreCase("bring") || args[0].equalsIgnoreCase("go"))) {
+            Pet found = null;
+            for (Pet p : petsOf(me)) {
+                if (nameOf(p.petId).equalsIgnoreCase(args[1])) found = p;
+            }
+            Player pet = found == null ? null : Bukkit.getPlayer(found.petId);
+            if (found == null || pet == null) {
+                send(player, "<red>That pet isn't online.");
+                return;
+            }
+            if (found.cage != null) {
+                send(player, "<red>" + pet.getName() + " is in a cage. Open it first.");
+                return;
+            }
+            if (args[0].equalsIgnoreCase("bring")) {
+                if (found.carried) {
+                    send(player, "<gray>You're already carrying " + pet.getName() + ".");
+                    return;
+                }
+                found.sitting = false;
+                found.comeUntil = 0;
+                pet.teleport(player.getLocation());
+            } else {
+                if (player.isInsideVehicle() || !player.getPassengers().isEmpty()) {
+                    send(player, "<red>You can't teleport while riding or carrying someone.");
+                    return;
+                }
+                player.teleport(pet.getLocation());
+            }
+            return;
+        }
+        List<Pet> online = petsOf(me);
+        List<Bond> offline = dormantOf(me);
+        if (online.isEmpty() && offline.isEmpty()) {
+            send(player, "<gray>You have no pets.");
+            return;
+        }
+        send(player, "<gold>Your pets:");
+        for (Pet p : online) {
+            String n = nameOf(p.petId);
+            send(player, "<white>" + n + " <gray>(" + status(p) + ") "
+                    + "<click:run_command:'/pets bring " + n + "'><hover:show_text:'Teleport " + n + " to you'><green>[Bring]</green></hover></click> "
+                    + "<click:run_command:'/pets go " + n + "'><hover:show_text:'Teleport to " + n + "'><aqua>[Go]</aqua></hover></click>");
+        }
+        for (Bond b : offline) {
+            send(player, "<white>" + b.petName() + " <dark_gray>(offline)");
+        }
     }
 
     private void handleLeashCommand(Player player, String[] args) {
@@ -332,6 +399,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             Player boss = Bukkit.getPlayer(p.masterId);
             if (boss != null && self != null) boss.removePassenger(self);
         }
+        if (self != null && p.blind) self.removePotionEffect(org.bukkit.potion.PotionEffectType.BLINDNESS);
         if (p.slowApplied) {
             p.slowApplied = false;
             if (self != null) {
@@ -533,6 +601,12 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 pet.getPersistentDataContainer().remove(slowKey);
             }
 
+            // Blindfold: keep the dark screen on.
+            if (p.blind && !pet.hasPotionEffect(org.bukkit.potion.PotionEffectType.BLINDNESS)) {
+                pet.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.BLINDNESS,
+                        org.bukkit.potion.PotionEffect.INFINITE_DURATION, 0, false, false, false));
+            }
+
             // Carrying: the pet rides on the owner.
             if (p.carried) {
                 if (p.cage != null || p.freeWill) {
@@ -577,6 +651,35 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 }
             }
 
+            // Heel and stay area (only while there is no rope).
+            boolean idle = p.cage == null && !p.freeWill && !p.carried && !p.sitting
+                    && p.comeUntil <= now && !pet.isInsideVehicle();
+            if (idle && !p.leashed && p.heel) {
+                if (!pet.getWorld().equals(master.getWorld())) {
+                    pet.teleport(master);
+                } else {
+                    double d = pet.getLocation().distance(master.getLocation());
+                    if (d > 30) {
+                        pet.teleport(master);
+                    } else {
+                        if (d > 5.0) p.heelMoving = true;
+                        if (d < 3.0) p.heelMoving = false;
+                        if (p.heelMoving) walkToward(pet, master.getLocation(), 0.22);
+                    }
+                }
+            }
+            if (idle && !p.leashed && p.stay && p.stayLoc != null && pet.getWorld().equals(p.stayLoc.getWorld())) {
+                double dx = pet.getLocation().getX() - p.stayLoc.getX();
+                double dz = pet.getLocation().getZ() - p.stayLoc.getZ();
+                double flat = Math.sqrt(dx * dx + dz * dz);
+                int radius = Pet.STAY_RADII[p.stayRadiusIdx];
+                if (flat > radius + 8) {
+                    pet.teleport(p.stayLoc);
+                } else if (flat > radius) {
+                    walkToward(pet, p.stayLoc, 0.25);
+                }
+            }
+
             // Walking free: no rope, no pull, no distance limit.
             if (!p.leashed) continue;
 
@@ -613,6 +716,20 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 }
             }
         }
+    }
+
+    /** Walks the player toward a spot at about walking pace (sideways only, hops up steps). */
+    private void walkToward(Player pet, Location to, double speed) {
+        Vector dir = to.toVector().subtract(pet.getLocation().toVector());
+        double dy = dir.getY();
+        dir.setY(0);
+        double flat = dir.length();
+        if (flat < 0.01) return;
+        Vector v = dir.multiply(speed / flat);
+        double vy = pet.getVelocity().getY();
+        if (pet.isOnGround() && dy > 0.6) vy = 0.42;
+        v.setY(vy);
+        pet.setVelocity(v);
     }
 
     // ---------------------------------------------------------------- remote
@@ -765,10 +882,16 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
     @EventHandler
     public void onMove(PlayerMoveEvent e) {
         Pet p = pets.get(e.getPlayer().getUniqueId());
-        if (p == null || !p.sitting) return;
+        if (p == null) return;
         Location from = e.getFrom();
         Location to = e.getTo();
         if (to == null) return;
+        if (p.bell && !p.sitting && tickCount - p.lastBellTick >= 8
+                && (from.getX() != to.getX() || from.getZ() != to.getZ())) {
+            p.lastBellTick = tickCount;
+            to.getWorld().playSound(to, org.bukkit.Sound.BLOCK_NOTE_BLOCK_CHIME, 0.6f, 1.5f + (float) Math.random() * 0.5f);
+        }
+        if (!p.sitting) return;
         boolean slid = from.getX() != to.getX() || from.getZ() != to.getZ();
         boolean jumped = to.getY() > from.getY();
         if (slid || jumped) {
@@ -887,7 +1010,10 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         return new Bond(p.masterId, p.petId, nameOf(p.petId), nameOf(p.masterId),
                 leashed, p.freeWill, p.dressOn, p.dressStyle,
                 p.cuffed, p.noBreak, p.noAttack, p.cageSize, p.cageMat,
-                p.leashLevel, p.speedLevel, p.cuffEffects);
+                p.leashLevel, p.speedLevel, p.cuffEffects,
+                p.stay && p.stayLoc != null ? p.stayLoc.getWorld().getUID().toString() : "",
+                p.stay && p.stayLoc != null ? p.stayLoc.getX() : 0, p.stay && p.stayLoc != null ? p.stayLoc.getY() : 0,
+                p.stay && p.stayLoc != null ? p.stayLoc.getZ() : 0, p.stayRadiusIdx, p.heel, p.bell, p.blind);
     }
 
     private void loadData() {
@@ -909,7 +1035,9 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                         b.getBoolean("dress", false), b.getInt("dress-style", 0),
                         b.getBoolean("cuffed", false), b.getBoolean("no-break", false), b.getBoolean("no-attack", false),
                         b.getInt("cage-size", 3), b.getInt("cage-material", 0),
-                        b.getInt("leash-level", 1), b.getInt("speed-level", 0), b.getBoolean("cuff-effects", true)));
+                        b.getInt("leash-level", 1), b.getInt("speed-level", 0), b.getBoolean("cuff-effects", true),
+                        b.getString("stay-world", ""), b.getDouble("stay-x"), b.getDouble("stay-y"), b.getDouble("stay-z"),
+                        b.getInt("stay-radius", 1), b.getBoolean("heel", false), b.getBoolean("bell", false), b.getBoolean("blind", false)));
             } catch (IllegalArgumentException ex) {
                 getLogger().warning("Skipping a bad entry in pets.yml: " + key);
             }
@@ -946,6 +1074,14 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         cfg.set(base + "leash-level", b.leashLevel());
         cfg.set(base + "speed-level", b.speedLevel());
         cfg.set(base + "cuff-effects", b.cuffEffects());
+        cfg.set(base + "stay-world", b.stayWorld());
+        cfg.set(base + "stay-x", b.sx());
+        cfg.set(base + "stay-y", b.sy());
+        cfg.set(base + "stay-z", b.sz());
+        cfg.set(base + "stay-radius", b.stayRadius());
+        cfg.set(base + "heel", b.heel());
+        cfg.set(base + "bell", b.bell());
+        cfg.set(base + "blind", b.blind());
     }
 
     /** When a saved pet and their owner are both online, put the leash back on. */
@@ -975,6 +1111,19 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         pet.leashLevel = Math.max(0, Math.min(b.leashLevel(), Pet.LEASH_NAMES.length - 1));
         pet.speedLevel = Math.max(0, Math.min(b.speedLevel(), Pet.SPEED_NAMES.length - 1));
         pet.cuffEffects = b.cuffEffects();
+        pet.stayRadiusIdx = Math.max(0, Math.min(b.stayRadius(), Pet.STAY_RADII.length - 1));
+        pet.heel = b.heel();
+        pet.bell = b.bell();
+        pet.blind = b.blind();
+        if (!b.stayWorld().isEmpty()) {
+            try {
+                org.bukkit.World w = Bukkit.getWorld(UUID.fromString(b.stayWorld()));
+                if (w != null) {
+                    pet.stayLoc = new Location(w, b.sx(), b.sy(), b.sz());
+                    pet.stay = true;
+                }
+            } catch (IllegalArgumentException ignored) { }
+        }
         pet.cageMat = Math.max(0, Math.min(b.cageMat(), Pet.CAGE_MATERIALS.length - 1));
         if (pet.leashed) relink(pet);
         giveRemote(master);
@@ -1059,7 +1208,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
     /** Puts on, takes off or rebuilds the pieces the pet wears (dress and handcuffs). */
     private void refreshOutfit(Pet p) {
         boolean showDress = p.dressOn && !(p.cage != null && p.cage.size() == 1);
-        if (!showDress && !p.cuffed) {
+        if (!showDress && !p.cuffed && !p.blind) {
             if (p.dress != null) {
                 p.dress.remove();
                 p.dress = null;
@@ -1067,7 +1216,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             return;
         }
         if (p.dress == null) p.dress = new Dress();
-        p.dress.configure(showDress ? p.dressStyle : -1, p.cuffed);
+        p.dress.configure(showDress ? p.dressStyle : -1, p.cuffed, p.blind);
     }
 
     private boolean isCageBlock(Block b) {
@@ -1183,7 +1332,8 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
 
         boolean locked = (p.freeWill || p.cage != null) && (slot == PetMenu.SLOT_WALK || slot == PetMenu.SLOT_SIT
                 || slot == PetMenu.SLOT_TELEPORT || slot == PetMenu.SLOT_FACE
-                || slot == PetMenu.SLOT_COME || slot == PetMenu.SLOT_CARRY);
+                || slot == PetMenu.SLOT_COME || slot == PetMenu.SLOT_CARRY
+                || slot == PetMenu.SLOT_STAY || slot == PetMenu.SLOT_HEEL);
         if (locked) {
             send(master, p.cage != null ? "<gray>Open the cage first." : "<gray>Turn off free will first.");
             return;
@@ -1191,6 +1341,10 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
 
         switch (slot) {
             case PetMenu.SLOT_WALK -> {
+                if (!p.leashed) {
+                    p.stay = false;
+                    p.heel = false;
+                }
                 setFree(p, p.leashed);
                 send(master, p.leashed ? "<green>" + pet.getName() + " is back on the leash."
                         : "<green>" + pet.getName() + " can walk free.");
@@ -1249,6 +1403,38 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 } else {
                     send(master, "<red>You can only carry one, and not while riding.");
                 }
+                openControl(master, p);
+            }
+            case PetMenu.SLOT_STAY -> {
+                if (e.getClick().isRightClick()) {
+                    p.stayRadiusIdx = (p.stayRadiusIdx + 1) % Pet.STAY_RADII.length;
+                } else if (p.stay) {
+                    p.stay = false;
+                } else {
+                    p.stay = true;
+                    p.heel = false;
+                    p.sitting = false;
+                    p.stayLoc = pet.getLocation().clone();
+                    setFree(p, true);
+                }
+                openControl(master, p);
+            }
+            case PetMenu.SLOT_HEEL -> {
+                p.heel = !p.heel;
+                if (p.heel) {
+                    p.stay = false;
+                    p.sitting = false;
+                    setFree(p, true);
+                }
+                openControl(master, p);
+            }
+            case PetMenu.SLOT_BELL -> {
+                p.bell = !p.bell;
+                openControl(master, p);
+            }
+            case PetMenu.SLOT_BLIND -> {
+                p.blind = !p.blind;
+                if (!p.blind) pet.removePotionEffect(org.bukkit.potion.PotionEffectType.BLINDNESS);
                 openControl(master, p);
             }
             case PetMenu.SLOT_CUFF_FX -> {
