@@ -34,7 +34,12 @@ final class PetMenu implements InventoryHolder {
     static final int SLOT_NOATTACK = 22;
     static final int SLOT_CUFFS = 23;
     static final int SLOT_INVENTORY = 24;
-    static final int SLOT_RELEASE = 31;
+    static final int SLOT_LEASH_LEN = 28;
+    static final int SLOT_SPEED = 29;
+    static final int SLOT_COME = 30;
+    static final int SLOT_CARRY = 31;
+    static final int SLOT_CUFF_FX = 32;
+    static final int SLOT_RELEASE = 40;
 
     final Kind kind;
     final UUID masterId;
@@ -71,7 +76,7 @@ final class PetMenu implements InventoryHolder {
 
     static PetMenu control(Player master, Player pet, Pet data) {
         PetMenu menu = new PetMenu(Kind.CONTROL, master.getUniqueId(), pet.getUniqueId());
-        menu.inventory = Bukkit.createInventory(menu, 36, Component.text("Pet: " + pet.getName()));
+        menu.inventory = Bukkit.createInventory(menu, 45, Component.text("Pet: " + pet.getName()));
         Inventory inv = menu.inventory;
 
         if (data.freeWill || data.cage != null) {
@@ -80,6 +85,8 @@ final class PetMenu implements InventoryHolder {
             inv.setItem(SLOT_SIT, item(Material.GRAY_DYE, "Sit / stay", NamedTextColor.DARK_GRAY, why));
             inv.setItem(SLOT_TELEPORT, item(Material.GRAY_DYE, "Teleport to me", NamedTextColor.DARK_GRAY, why));
             inv.setItem(SLOT_FACE, item(Material.GRAY_DYE, "Face me", NamedTextColor.DARK_GRAY, why));
+            inv.setItem(SLOT_COME, item(Material.GRAY_DYE, "Come here", NamedTextColor.DARK_GRAY, why));
+            inv.setItem(SLOT_CARRY, item(Material.GRAY_DYE, "Carry", NamedTextColor.DARK_GRAY, why));
         } else {
             if (data.leashed) {
                 inv.setItem(SLOT_WALK, item(Material.LEAD, "Walk free", NamedTextColor.GREEN,
@@ -93,6 +100,12 @@ final class PetMenu implements InventoryHolder {
                     data.sitting ? "Lets them move again." : "They can't move until you say so."));
             inv.setItem(SLOT_TELEPORT, item(Material.ENDER_PEARL, "Teleport to me", NamedTextColor.LIGHT_PURPLE));
             inv.setItem(SLOT_FACE, item(Material.ENDER_EYE, "Face me", NamedTextColor.AQUA));
+            inv.setItem(SLOT_COME, item(Material.LEATHER_BOOTS, "Come here", NamedTextColor.GREEN,
+                    "They walk over to you at a normal pace."));
+            inv.setItem(SLOT_CARRY, item(Material.SADDLE, data.carried ? "Carry: ON" : "Carry: OFF",
+                    data.carried ? NamedTextColor.GREEN : NamedTextColor.GRAY,
+                    data.carried ? "They are riding on you." : "They ride on you.",
+                    "Click to toggle. You can only carry one."));
         }
 
         if (data.freeWill) {
@@ -127,6 +140,14 @@ final class PetMenu implements InventoryHolder {
         inv.setItem(SLOT_CUFFS, item(Material.IRON_BARS, data.cuffed ? "Handcuffs: ON" : "Handcuffs: OFF",
                 data.cuffed ? NamedTextColor.GREEN : NamedTextColor.GRAY,
                 "Cuffs on wrists and ankles.", "Click to toggle."));
+
+        inv.setItem(SLOT_LEASH_LEN, item(Material.LEAD, "Leash length: " + Pet.LEASH_NAMES[data.leashLevel], NamedTextColor.YELLOW,
+                "How far they can go before the pull starts.", "Click to change: short, normal, long, very long."));
+        inv.setItem(SLOT_SPEED, item(Material.SUGAR, "Walk speed: " + Pet.SPEED_NAMES[data.speedLevel], NamedTextColor.YELLOW,
+                "Click to change: normal, slow, very slow."));
+        inv.setItem(SLOT_CUFF_FX, item(Material.CHAIN, data.cuffEffects ? "Cuff effects: ON" : "Cuff effects: OFF",
+                data.cuffEffects ? NamedTextColor.GREEN : NamedTextColor.GRAY,
+                "While cuffed they can't use items,", "drop things or open inventories.", "Click to toggle."));
 
         String styleName = DressStyles.NAMES[data.dressStyle];
         if (data.dressOn) {

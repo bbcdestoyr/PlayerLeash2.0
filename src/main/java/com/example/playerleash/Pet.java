@@ -35,6 +35,26 @@ final class Pet {
     /** Pet can't break blocks / can't hit players. */
     boolean noBreak, noAttack;
 
+    /** How far the pet can go before the pull starts: index into LEASH_LENGTHS (0 = use config value). */
+    int leashLevel = 1;
+    static final String[] LEASH_NAMES = {"Short", "Normal", "Long", "Very long"};
+    static final double[] LEASH_LENGTHS = {2.5, -1, 8.0, 14.0}; // -1 = value from config.yml
+
+    /** Walk speed: 0 normal, 1 slow, 2 very slow. */
+    int speedLevel;
+    static final String[] SPEED_NAMES = {"Normal", "Slow", "Very slow"};
+    static final float[] SPEEDS = {0.2f, 0.1f, 0.05f};
+    boolean slowApplied;
+
+    /** While cuffed (and this is on) the pet can't use items, drop things or open inventories. */
+    boolean cuffEffects = true;
+
+    /** Pet is riding on the owner. */
+    boolean carried;
+
+    /** Time (ms) until which the pet is being walked to the owner. 0 = not. */
+    long comeUntil;
+
     /** Cage settings: size 1, 3, 5, 7 or 9, and material (index into CAGE_MATERIALS). */
     int cageSize = 3;
     int cageMat;

@@ -71,10 +71,12 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
     /** A saved pet whose owner or pet is offline right now. */
     private record Bond(UUID masterId, UUID petId, String petName, String masterName,
                         boolean leashed, boolean freeWill, boolean dress, int dressStyle,
-                        boolean cuffed, boolean noBreak, boolean noAttack, int cageSize, int cageMat) {}
+                        boolean cuffed, boolean noBreak, boolean noAttack, int cageSize, int cageMat,
+                        int leashLevel, int speedLevel, boolean cuffEffects) {}
 
     private NamespacedKey anchorKey;
     private NamespacedKey remoteKey;
+    private NamespacedKey slowKey;
 
     private double pullStart, tetherDistance, maxPullSpeed, anchorHeight;
     private int timeoutSeconds, maxPets;
@@ -94,6 +96,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         saveDefaultConfig();
         anchorKey = new NamespacedKey(this, "anchor");
         remoteKey = new NamespacedKey(this, "remote");
+        slowKey = new NamespacedKey(this, "slowed");
         loadSettings();
         loadData();
         getServer().getPluginManager().registerEvents(this, this);
@@ -322,6 +325,20 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
     /** Takes the pet apart (rope, cage, dress, flight lock) without touching the saved records. */
     private void teardown(Pet p) {
         p.leashed = false;
+        p.comeUntil = 0;
+        Player self = Bukkit.getPlayer(p.petId);
+        if (p.carried) {
+            p.carried = false;
+            Player boss = Bukkit.getPlayer(p.masterId);
+            if (boss != null && self != null) boss.removePassenger(self);
+        }
+        if (p.slowApplied) {
+            p.slowApplied = false;
+            if (self != null) {
+                self.setWalkSpeed(0.2f);
+                self.getPersistentDataContainer().remove(slowKey);
+            }
+        }
         removeAnchor(p);
         if (p.cage != null) {
             p.cage.restore();
@@ -502,12 +519,62 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 pet.setAllowFlight(p.hadFlight);
             }
 
+            // Walk speed.
+            if (p.speedLevel > 0) {
+                float want = Pet.SPEEDS[p.speedLevel];
+                if (Math.abs(pet.getWalkSpeed() - want) > 0.001f) pet.setWalkSpeed(want);
+                if (!p.slowApplied) {
+                    p.slowApplied = true;
+                    pet.getPersistentDataContainer().set(slowKey, PersistentDataType.BYTE, (byte) 1);
+                }
+            } else if (p.slowApplied) {
+                p.slowApplied = false;
+                pet.setWalkSpeed(0.2f);
+                pet.getPersistentDataContainer().remove(slowKey);
+            }
+
+            // Carrying: the pet rides on the owner.
+            if (p.carried) {
+                if (p.cage != null || p.freeWill) {
+                    p.carried = false;
+                    master.removePassenger(pet);
+                } else if (!master.getPassengers().contains(pet) && !master.addPassenger(pet)) {
+                    p.carried = false;
+                }
+            }
+
             // Caged: pull them back to the middle if they somehow get outside.
             if (p.cage != null && !p.cage.inside(pet.getLocation())) {
                 Location c = p.cage.center();
                 c.setYaw(pet.getLocation().getYaw());
                 c.setPitch(pet.getLocation().getPitch());
                 teleportInternal(pet, c);
+            }
+
+            // Come here: walk to the owner at a normal pace.
+            if (p.comeUntil > now) {
+                if (p.cage != null || p.freeWill || p.carried || pet.isInsideVehicle()) {
+                    p.comeUntil = 0;
+                } else if (!pet.getWorld().equals(master.getWorld())) {
+                    pet.teleport(master);
+                    p.comeUntil = 0;
+                } else {
+                    Location here = pet.getLocation();
+                    Vector dir = master.getLocation().toVector().subtract(here.toVector());
+                    double dy = dir.getY();
+                    dir.setY(0);
+                    double flat = dir.length();
+                    if (flat < 2.0) {
+                        p.comeUntil = 0;
+                    } else {
+                        Vector v = dir.multiply(0.22 / flat);
+                        double vy = pet.getVelocity().getY();
+                        if (pet.isOnGround() && dy > 0.6) vy = 0.42;
+                        v.setY(vy);
+                        pet.setVelocity(v);
+                        p.sitting = false;
+                    }
+                }
             }
 
             // Walking free: no rope, no pull, no distance limit.
@@ -525,17 +592,18 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 continue;
             }
             double dist = pet.getLocation().distance(target);
-            if (dist > tetherDistance) {
+            double pullDist = Pet.LEASH_LENGTHS[p.leashLevel] < 0 ? pullStart : Pet.LEASH_LENGTHS[p.leashLevel];
+            if (dist > Math.max(tetherDistance, pullDist + 10)) {
                 pet.teleport(target);
                 continue;
             }
-            if (!p.sitting && !pet.isInsideVehicle() && dist > pullStart) {
+            if (!p.sitting && p.comeUntil <= now && !pet.isInsideVehicle() && dist > pullDist) {
                 // Pull sideways only. Up and down is left to gravity, so a pet can never be dragged into the air.
                 Vector dir = target.toVector().subtract(pet.getLocation().toVector());
                 dir.setY(0);
                 double flat = dir.length();
                 if (flat > 0.01) {
-                    double speed = Math.min(maxPullSpeed, 0.1 + (dist - pullStart) * 0.12);
+                    double speed = Math.min(maxPullSpeed, 0.1 + (dist - pullDist) * 0.12);
                     Vector v = dir.multiply(speed / flat);
                     double vy = pet.getVelocity().getY();
                     // Hop up a step only from the ground, when the owner is clearly higher up.
@@ -728,13 +796,63 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
     public void onJoin(PlayerJoinEvent e) {
         Player joined = e.getPlayer();
         Bukkit.getScheduler().runTaskLater(this, () -> {
-            if (joined.isOnline()) tryActivate(joined);
+            if (!joined.isOnline()) return;
+            tryActivate(joined);
+            Pet mine = pets.get(joined.getUniqueId());
+            if (joined.getPersistentDataContainer().has(slowKey, PersistentDataType.BYTE) && (mine == null || !mine.slowApplied)) {
+                joined.setWalkSpeed(0.2f);
+                joined.getPersistentDataContainer().remove(slowKey);
+            }
         }, 20L);
     }
 
     @EventHandler
     public void onDrop(PlayerDropItemEvent e) {
-        if (isRemote(e.getItemDrop().getItemStack())) e.setCancelled(true);
+        if (isRemote(e.getItemDrop().getItemStack()) || restrained(e.getPlayer())) e.setCancelled(true);
+    }
+
+    // ------------------------------------------------------- cuffs and carrying
+
+    /** True while the player is cuffed and the cuff effects are on. */
+    private boolean restrained(Player player) {
+        Pet p = pets.get(player.getUniqueId());
+        return p != null && p.cuffed && p.cuffEffects;
+    }
+
+    @EventHandler
+    public void onCuffInteract(PlayerInteractEvent e) {
+        if (restrained(e.getPlayer())) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCuffInteractEntity(PlayerInteractEntityEvent e) {
+        if (restrained(e.getPlayer())) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCuffSwap(org.bukkit.event.player.PlayerSwapHandItemsEvent e) {
+        if (restrained(e.getPlayer())) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCuffConsume(org.bukkit.event.player.PlayerItemConsumeEvent e) {
+        if (restrained(e.getPlayer())) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCuffOpen(org.bukkit.event.inventory.InventoryOpenEvent e) {
+        if (e.getPlayer() instanceof Player pl && restrained(pl)) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCuffClick(InventoryClickEvent e) {
+        if (e.getWhoClicked() instanceof Player pl && restrained(pl)) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onDismount(org.bukkit.event.entity.EntityDismountEvent e) {
+        Pet p = pets.get(e.getEntity().getUniqueId());
+        if (p != null && p.carried && e.isCancellable()) e.setCancelled(true);
     }
 
     // ------------------------------------------------------------- saved pets
@@ -768,7 +886,8 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         boolean leashed = p.cage != null ? p.wasLeashed : p.leashed;
         return new Bond(p.masterId, p.petId, nameOf(p.petId), nameOf(p.masterId),
                 leashed, p.freeWill, p.dressOn, p.dressStyle,
-                p.cuffed, p.noBreak, p.noAttack, p.cageSize, p.cageMat);
+                p.cuffed, p.noBreak, p.noAttack, p.cageSize, p.cageMat,
+                p.leashLevel, p.speedLevel, p.cuffEffects);
     }
 
     private void loadData() {
@@ -789,7 +908,8 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                         b.getBoolean("leashed", true), b.getBoolean("free-will", false),
                         b.getBoolean("dress", false), b.getInt("dress-style", 0),
                         b.getBoolean("cuffed", false), b.getBoolean("no-break", false), b.getBoolean("no-attack", false),
-                        b.getInt("cage-size", 3), b.getInt("cage-material", 0)));
+                        b.getInt("cage-size", 3), b.getInt("cage-material", 0),
+                        b.getInt("leash-level", 1), b.getInt("speed-level", 0), b.getBoolean("cuff-effects", true)));
             } catch (IllegalArgumentException ex) {
                 getLogger().warning("Skipping a bad entry in pets.yml: " + key);
             }
@@ -823,6 +943,9 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         cfg.set(base + "no-attack", b.noAttack());
         cfg.set(base + "cage-size", b.cageSize());
         cfg.set(base + "cage-material", b.cageMat());
+        cfg.set(base + "leash-level", b.leashLevel());
+        cfg.set(base + "speed-level", b.speedLevel());
+        cfg.set(base + "cuff-effects", b.cuffEffects());
     }
 
     /** When a saved pet and their owner are both online, put the leash back on. */
@@ -849,6 +972,9 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         pet.noBreak = b.noBreak();
         pet.noAttack = b.noAttack();
         pet.cageSize = java.util.Arrays.stream(Pet.CAGE_SIZES).anyMatch(x -> x == b.cageSize()) ? b.cageSize() : 3;
+        pet.leashLevel = Math.max(0, Math.min(b.leashLevel(), Pet.LEASH_NAMES.length - 1));
+        pet.speedLevel = Math.max(0, Math.min(b.speedLevel(), Pet.SPEED_NAMES.length - 1));
+        pet.cuffEffects = b.cuffEffects();
         pet.cageMat = Math.max(0, Math.min(b.cageMat(), Pet.CAGE_MATERIALS.length - 1));
         if (pet.leashed) relink(pet);
         giveRemote(master);
@@ -900,6 +1026,10 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         if (p.cage == null) {
             p.wasLeashed = p.leashed;
             p.sitting = false;
+            if (p.carried) {
+                p.carried = false;
+                master.removePassenger(pet);
+            }
             setFree(p, true);
             p.cage = Cage.build(pet.getLocation(), p.cageSize, Pet.CAGE_MATERIALS[p.cageMat]);
             send(master, "<green>" + pet.getName() + " is locked in a cage.");
@@ -962,7 +1092,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
     @EventHandler
     public void onBlockBreak(BlockBreakEvent e) {
         Pet p = pets.get(e.getPlayer().getUniqueId());
-        if (isCaged(e.getPlayer()) || isCageBlock(e.getBlock()) || (p != null && p.noBreak)) e.setCancelled(true);
+        if (isCaged(e.getPlayer()) || isCageBlock(e.getBlock()) || (p != null && p.noBreak) || restrained(e.getPlayer())) e.setCancelled(true);
     }
 
     @EventHandler
@@ -1052,7 +1182,8 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         }
 
         boolean locked = (p.freeWill || p.cage != null) && (slot == PetMenu.SLOT_WALK || slot == PetMenu.SLOT_SIT
-                || slot == PetMenu.SLOT_TELEPORT || slot == PetMenu.SLOT_FACE);
+                || slot == PetMenu.SLOT_TELEPORT || slot == PetMenu.SLOT_FACE
+                || slot == PetMenu.SLOT_COME || slot == PetMenu.SLOT_CARRY);
         if (locked) {
             send(master, p.cage != null ? "<gray>Open the cage first." : "<gray>Turn off free will first.");
             return;
@@ -1092,6 +1223,36 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 } else {
                     p.dressOn = !p.dressOn;
                 }
+                openControl(master, p);
+            }
+            case PetMenu.SLOT_LEASH_LEN -> {
+                p.leashLevel = (p.leashLevel + 1) % Pet.LEASH_NAMES.length;
+                openControl(master, p);
+            }
+            case PetMenu.SLOT_SPEED -> {
+                p.speedLevel = (p.speedLevel + 1) % Pet.SPEED_NAMES.length;
+                openControl(master, p);
+            }
+            case PetMenu.SLOT_COME -> {
+                p.sitting = false;
+                p.comeUntil = System.currentTimeMillis() + 20000L;
+                master.closeInventory();
+            }
+            case PetMenu.SLOT_CARRY -> {
+                if (p.carried) {
+                    p.carried = false;
+                    master.removePassenger(pet);
+                } else if (master.getPassengers().isEmpty() && !master.isInsideVehicle()) {
+                    p.sitting = false;
+                    p.carried = master.addPassenger(pet);
+                    if (!p.carried) send(master, "<red>You can't carry them right now.");
+                } else {
+                    send(master, "<red>You can only carry one, and not while riding.");
+                }
+                openControl(master, p);
+            }
+            case PetMenu.SLOT_CUFF_FX -> {
+                p.cuffEffects = !p.cuffEffects;
                 openControl(master, p);
             }
             case PetMenu.SLOT_CAGE_SIZE -> {
