@@ -145,7 +145,7 @@ final class PetMenu implements InventoryHolder {
                 "How far they can go before the pull starts.", "Click to change: short, normal, long, very long."));
         inv.setItem(SLOT_SPEED, item(Material.SUGAR, "Walk speed: " + Pet.SPEED_NAMES[data.speedLevel], NamedTextColor.YELLOW,
                 "Click to change: normal, slow, very slow."));
-        inv.setItem(SLOT_CUFF_FX, item(Material.CHAIN, data.cuffEffects ? "Cuff effects: ON" : "Cuff effects: OFF",
+        inv.setItem(SLOT_CUFF_FX, item(Material.IRON_CHAIN, data.cuffEffects ? "Cuff effects: ON" : "Cuff effects: OFF",
                 data.cuffEffects ? NamedTextColor.GREEN : NamedTextColor.GRAY,
                 "While cuffed they can't use items,", "drop things or open inventories.", "Click to toggle."));
 
