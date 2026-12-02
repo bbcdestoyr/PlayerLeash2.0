@@ -70,7 +70,8 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
 
     /** A saved pet whose owner or pet is offline right now. */
     private record Bond(UUID masterId, UUID petId, String petName, String masterName,
-                        boolean leashed, boolean freeWill, boolean dress, int dressStyle) {}
+                        boolean leashed, boolean freeWill, boolean dress, int dressStyle,
+                        boolean cuffed, boolean noBreak, boolean noAttack, int cageSize, int cageMat) {}
 
     private NamespacedKey anchorKey;
     private NamespacedKey remoteKey;
@@ -108,7 +109,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
     private void loadSettings() {
         reloadConfig();
         timeoutSeconds = getConfig().getInt("request-timeout-seconds", 30);
-        maxPets = getConfig().getInt("max-pets-per-master", 3);
+        maxPets = getConfig().getInt("pet-limit", 0); // 0 = no limit
         pullStart = getConfig().getDouble("pull-start-distance", 4.0);
         tetherDistance = getConfig().getDouble("tether-teleport-distance", 25.0);
         maxPullSpeed = getConfig().getDouble("max-pull-speed", 0.6);
@@ -283,7 +284,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             send(master, "<red>That player is already part of a leash.");
             return;
         }
-        if (ownedCount(master.getUniqueId()) >= maxPets) {
+        if (maxPets > 0 && ownedCount(master.getUniqueId()) >= maxPets) {
             send(master, "<red>You already have the maximum number of pets.");
             return;
         }
@@ -309,7 +310,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         pets.put(target.getUniqueId(), pet);
         anchorIndex.put(pet.anchor.getUniqueId(), target.getUniqueId());
         pet.dressStyle = defaultDressStyle;
-        if (dressByDefault) pet.dress = new Dress(pet.dressStyle);
+        pet.dressOn = dressByDefault;
         saveData();
         giveRemote(master);
         send(master, "<green>" + target.getName() + " is now on your leash. Use the compass (Pet Controller) to command them.");
@@ -480,6 +481,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             }
 
             if (tickCount % 10 == 0) refreshInventoryView(p, master, pet);
+            refreshOutfit(p);
             if (p.dress != null) p.dress.update(pet);
 
             // No flying while on the leash (creative flight, /fly, elytra).
@@ -765,7 +767,8 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
     private Bond snapshot(Pet p) {
         boolean leashed = p.cage != null ? p.wasLeashed : p.leashed;
         return new Bond(p.masterId, p.petId, nameOf(p.petId), nameOf(p.masterId),
-                leashed, p.freeWill, p.dress != null, p.dressStyle);
+                leashed, p.freeWill, p.dressOn, p.dressStyle,
+                p.cuffed, p.noBreak, p.noAttack, p.cageSize, p.cageMat);
     }
 
     private void loadData() {
@@ -784,7 +787,9 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 dormant.put(petId, new Bond(masterId, petId,
                         b.getString("pet-name", "unknown"), b.getString("master-name", "unknown"),
                         b.getBoolean("leashed", true), b.getBoolean("free-will", false),
-                        b.getBoolean("dress", false), b.getInt("dress-style", 0)));
+                        b.getBoolean("dress", false), b.getInt("dress-style", 0),
+                        b.getBoolean("cuffed", false), b.getBoolean("no-break", false), b.getBoolean("no-attack", false),
+                        b.getInt("cage-size", 3), b.getInt("cage-material", 0)));
             } catch (IllegalArgumentException ex) {
                 getLogger().warning("Skipping a bad entry in pets.yml: " + key);
             }
@@ -813,6 +818,11 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         cfg.set(base + "free-will", b.freeWill());
         cfg.set(base + "dress", b.dress());
         cfg.set(base + "dress-style", b.dressStyle());
+        cfg.set(base + "cuffed", b.cuffed());
+        cfg.set(base + "no-break", b.noBreak());
+        cfg.set(base + "no-attack", b.noAttack());
+        cfg.set(base + "cage-size", b.cageSize());
+        cfg.set(base + "cage-material", b.cageMat());
     }
 
     /** When a saved pet and their owner are both online, put the leash back on. */
@@ -834,7 +844,12 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         pet.freeWill = b.freeWill();
         pet.leashed = b.leashed() && !b.freeWill();
         pets.put(b.petId(), pet);
-        if (b.dress()) pet.dress = new Dress(pet.dressStyle);
+        pet.dressOn = b.dress();
+        pet.cuffed = b.cuffed();
+        pet.noBreak = b.noBreak();
+        pet.noAttack = b.noAttack();
+        pet.cageSize = java.util.Arrays.stream(Pet.CAGE_SIZES).anyMatch(x -> x == b.cageSize()) ? b.cageSize() : 3;
+        pet.cageMat = Math.max(0, Math.min(b.cageMat(), Pet.CAGE_MATERIALS.length - 1));
         if (pet.leashed) relink(pet);
         giveRemote(master);
         send(master, "<green>" + target.getName() + " is on your leash again.");
@@ -886,7 +901,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             p.wasLeashed = p.leashed;
             p.sitting = false;
             setFree(p, true);
-            p.cage = Cage.build(pet.getLocation());
+            p.cage = Cage.build(pet.getLocation(), p.cageSize, Pet.CAGE_MATERIALS[p.cageMat]);
             send(master, "<green>" + pet.getName() + " is locked in a cage.");
             send(pet, "<yellow>You were put in a cage. You can still use commands, but you can't get out.");
         } else {
@@ -896,6 +911,33 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             send(master, "<green>" + pet.getName() + "'s cage is open.");
             send(pet, "<green>The cage is open.");
         }
+    }
+
+    /** Applies a new size or material to a cage that is already up. */
+    private void rebuildCage(Player pet, Pet p) {
+        if (p.cage == null) return;
+        Location c = p.cage.center();
+        p.cage.restore();
+        p.cage = Cage.build(c, p.cageSize, Pet.CAGE_MATERIALS[p.cageMat]);
+        if (!p.cage.inside(pet.getLocation())) {
+            c.setYaw(pet.getLocation().getYaw());
+            c.setPitch(pet.getLocation().getPitch());
+            teleportInternal(pet, c);
+        }
+    }
+
+    /** Puts on, takes off or rebuilds the pieces the pet wears (dress and handcuffs). */
+    private void refreshOutfit(Pet p) {
+        boolean showDress = p.dressOn && !(p.cage != null && p.cage.size() == 1);
+        if (!showDress && !p.cuffed) {
+            if (p.dress != null) {
+                p.dress.remove();
+                p.dress = null;
+            }
+            return;
+        }
+        if (p.dress == null) p.dress = new Dress();
+        p.dress.configure(showDress ? p.dressStyle : -1, p.cuffed);
     }
 
     private boolean isCageBlock(Block b) {
@@ -919,7 +961,19 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onBlockBreak(BlockBreakEvent e) {
-        if (isCaged(e.getPlayer()) || isCageBlock(e.getBlock())) e.setCancelled(true);
+        Pet p = pets.get(e.getPlayer().getUniqueId());
+        if (isCaged(e.getPlayer()) || isCageBlock(e.getBlock()) || (p != null && p.noBreak)) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onPetAttack(org.bukkit.event.entity.EntityDamageByEntityEvent e) {
+        if (!(e.getEntity() instanceof Player)) return;
+        Entity damager = e.getDamager();
+        if (damager instanceof org.bukkit.entity.Projectile proj && proj.getShooter() instanceof Entity shooter) {
+            damager = shooter;
+        }
+        Pet p = pets.get(damager.getUniqueId());
+        if (p != null && p.noAttack) e.setCancelled(true);
     }
 
     @EventHandler
@@ -1032,25 +1086,36 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 openControl(master, p);
             }
             case PetMenu.SLOT_DRESS -> {
-                String styleName;
                 if (e.getClick().isRightClick()) {
                     p.dressStyle = (p.dressStyle + 1) % DressStyles.STYLES.length;
-                    if (p.dress == null) p.dress = new Dress(p.dressStyle);
-                    else p.dress.setStyle(p.dressStyle);
-                    styleName = DressStyles.NAMES[p.dressStyle];
-                    send(master, "<green>" + pet.getName() + " is wearing the " + styleName + " maid dress.");
-                    send(pet, "<yellow>You're wearing a maid dress (" + styleName + ").");
-                } else if (p.dress == null) {
-                    p.dress = new Dress(p.dressStyle);
-                    styleName = DressStyles.NAMES[p.dressStyle];
-                    send(master, "<green>" + pet.getName() + " is wearing the " + styleName + " maid dress.");
-                    send(pet, "<yellow>You're wearing a maid dress (" + styleName + ").");
+                    p.dressOn = true;
                 } else {
-                    p.dress.remove();
-                    p.dress = null;
-                    send(master, "<green>" + pet.getName() + "'s dress is off.");
-                    send(pet, "<green>Your dress is off.");
+                    p.dressOn = !p.dressOn;
                 }
+                openControl(master, p);
+            }
+            case PetMenu.SLOT_CAGE_SIZE -> {
+                int idx = 0;
+                for (int i = 0; i < Pet.CAGE_SIZES.length; i++) if (Pet.CAGE_SIZES[i] == p.cageSize) idx = i;
+                p.cageSize = Pet.CAGE_SIZES[(idx + 1) % Pet.CAGE_SIZES.length];
+                rebuildCage(pet, p);
+                openControl(master, p);
+            }
+            case PetMenu.SLOT_CAGE_MAT -> {
+                p.cageMat = (p.cageMat + 1) % Pet.CAGE_MATERIALS.length;
+                rebuildCage(pet, p);
+                openControl(master, p);
+            }
+            case PetMenu.SLOT_NOBREAK -> {
+                p.noBreak = !p.noBreak;
+                openControl(master, p);
+            }
+            case PetMenu.SLOT_NOATTACK -> {
+                p.noAttack = !p.noAttack;
+                openControl(master, p);
+            }
+            case PetMenu.SLOT_CUFFS -> {
+                p.cuffed = !p.cuffed;
                 openControl(master, p);
             }
             case PetMenu.SLOT_INVENTORY -> {

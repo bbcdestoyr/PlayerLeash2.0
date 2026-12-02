@@ -3,8 +3,8 @@
 # How long a leash request stays open (seconds)
 request-timeout-seconds: 30
 
-# How many pets one master can have at once
-max-pets-per-master: 3
+# How many pets one master can have at once. 0 = no limit.
+pet-limit: 0
 
 # While leashed, the pet gets gently pulled toward the master (or fence) past this distance (blocks)
 pull-start-distance: 4.0
@@ -25,10 +25,9 @@ anchor-height-offset: 1.1
 # Staff with playerleash.admin can always free anyone with /unleash <player>.
 pet-can-unleash-self: false
 
-# Maid dress colour for new pets:
-#   1 Black & white, 2 Baby pink, 3 Lavender, 4 Mint, 5 Sky blue, 6 Navy, 7 Red, 8 Pale lilac
-# The owner can switch colour any time by right-clicking the dress button in the menu.
-dress-style: 8
+# Maid dress style for new pets: 1 Pink & black PVC, 2 Hot pink classic
+# The owner can switch style any time by right-clicking the dress button in the menu.
+dress-style: 1
 # true = pets start out wearing the dress. false = the owner turns it on in the menu.
 dress-on-by-default: false
 

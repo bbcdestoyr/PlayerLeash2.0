@@ -28,8 +28,13 @@ final class PetMenu implements InventoryHolder {
     static final int SLOT_CAGE = 14;
     static final int SLOT_FREEWILL = 15;
     static final int SLOT_DRESS = 16;
-    static final int SLOT_INVENTORY = 20;
-    static final int SLOT_RELEASE = 22;
+    static final int SLOT_CAGE_SIZE = 19;
+    static final int SLOT_CAGE_MAT = 20;
+    static final int SLOT_NOBREAK = 21;
+    static final int SLOT_NOATTACK = 22;
+    static final int SLOT_CUFFS = 23;
+    static final int SLOT_INVENTORY = 24;
+    static final int SLOT_RELEASE = 31;
 
     final Kind kind;
     final UUID masterId;
@@ -66,7 +71,7 @@ final class PetMenu implements InventoryHolder {
 
     static PetMenu control(Player master, Player pet, Pet data) {
         PetMenu menu = new PetMenu(Kind.CONTROL, master.getUniqueId(), pet.getUniqueId());
-        menu.inventory = Bukkit.createInventory(menu, 27, Component.text("Pet: " + pet.getName()));
+        menu.inventory = Bukkit.createInventory(menu, 36, Component.text("Pet: " + pet.getName()));
         Inventory inv = menu.inventory;
 
         if (data.freeWill || data.cage != null) {
@@ -98,16 +103,33 @@ final class PetMenu implements InventoryHolder {
                     "Click to let them do anything.", "You will still own them."));
         }
 
+        String sizeText = data.cageSize == 1 ? "1x1 (player height)" : data.cageSize + "x" + data.cageSize;
+        String matName = Pet.CAGE_MATERIAL_NAMES[data.cageMat];
         if (data.cage != null) {
-            inv.setItem(SLOT_CAGE, item(Material.GLASS, "Cage: ON", NamedTextColor.GREEN,
+            inv.setItem(SLOT_CAGE, item(Pet.CAGE_MATERIALS[data.cageMat], "Cage: ON", NamedTextColor.GREEN,
                     "They are locked in.", "Click to open the cage."));
         } else {
-            inv.setItem(SLOT_CAGE, item(Material.GLASS, "Cage: OFF", NamedTextColor.GRAY,
-                    "Locks them in a 3x3 glass cage.", "They can still use commands.",
+            inv.setItem(SLOT_CAGE, item(Pet.CAGE_MATERIALS[data.cageMat], "Cage: OFF", NamedTextColor.GRAY,
+                    "Locks them in a cage.", "They can still use commands.",
                     "They can't break out or teleport out."));
         }
+        inv.setItem(SLOT_CAGE_SIZE, item(Material.SCAFFOLDING, "Cage size: " + sizeText, NamedTextColor.YELLOW,
+                "Click to change: 1x1, 3x3, 5x5, 7x7, 9x9.", "The maid dress is hidden in a 1x1 cage."));
+        inv.setItem(SLOT_CAGE_MAT, item(Pet.CAGE_MATERIALS[data.cageMat], "Cage material: " + matName, NamedTextColor.YELLOW,
+                "Click to change: glass, pink glass,", "pink wool, iron bars."));
+
+        inv.setItem(SLOT_NOBREAK, item(Material.IRON_PICKAXE, data.noBreak ? "Can't break blocks: ON" : "Can't break blocks: OFF",
+                data.noBreak ? NamedTextColor.GREEN : NamedTextColor.GRAY,
+                data.noBreak ? "They can't break blocks." : "They can break blocks.", "Click to toggle."));
+        inv.setItem(SLOT_NOATTACK, item(Material.IRON_SWORD, data.noAttack ? "Can't attack: ON" : "Can't attack: OFF",
+                data.noAttack ? NamedTextColor.GREEN : NamedTextColor.GRAY,
+                data.noAttack ? "They can't hit you or any other player." : "They can hit players.", "Click to toggle."));
+        inv.setItem(SLOT_CUFFS, item(Material.IRON_BARS, data.cuffed ? "Handcuffs: ON" : "Handcuffs: OFF",
+                data.cuffed ? NamedTextColor.GREEN : NamedTextColor.GRAY,
+                "Cuffs on wrists and ankles.", "Click to toggle."));
+
         String styleName = DressStyles.NAMES[data.dressStyle];
-        if (data.dress != null) {
+        if (data.dressOn) {
             inv.setItem(SLOT_DRESS, item(Material.PINK_DYE, "Maid dress: ON (" + styleName + ")", NamedTextColor.LIGHT_PURPLE,
                     "Click to take it off.", "Right-click to change the style."));
         } else {

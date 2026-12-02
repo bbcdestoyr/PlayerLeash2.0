@@ -27,7 +27,8 @@ final class Dress {
     static boolean followPassenger = true;
     static float heightAdjust = 0f;
 
-    private int style;
+    private DressStyles.Part[] parts = new DressStyles.Part[0];
+    private int key = -99;
     private boolean attachFailed;
     private final List<BlockDisplay> displays = new ArrayList<>();
     private float[] shownYaw = new float[0];
@@ -38,13 +39,13 @@ final class Dress {
     private int mode = -1;          // 0 standing, 1 sneaking, 2 hidden
     private float shownHeight = -1f;
 
-    Dress(int style) {
-        this.style = style;
-    }
-
-    void setStyle(int style) {
-        this.style = style;
-        remove(); // rebuilt on the next update
+    /** Chooses what is worn: a dress style (-1 = none) and/or handcuffs. Rebuilt on the next update if it changed. */
+    void configure(int style, boolean cuffs) {
+        int k = (style + 1) * 2 + (cuffs ? 1 : 0);
+        if (k == key) return;
+        key = k;
+        parts = DressStyles.outfit(style, cuffs);
+        remove();
     }
 
     private boolean riding() {
@@ -66,7 +67,6 @@ final class Dress {
                 : pose == Pose.STANDING ? 0
                 : pose == Pose.SNEAKING ? 1 : 2;
 
-        DressStyles.Part[] parts = DressStyles.STYLES[style];
         boolean broken = displays.size() != parts.length;
         for (BlockDisplay d : displays) {
             if (!d.isValid() || !d.getWorld().equals(loc.getWorld()) || (riding() && !d.isInsideVehicle())) {

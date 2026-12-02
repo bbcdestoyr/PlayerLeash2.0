@@ -1,5 +1,6 @@
 package com.example.playerleash;
 
+import org.bukkit.Material;
 import org.bukkit.entity.Chicken;
 import org.bukkit.entity.LeashHitch;
 
@@ -22,8 +23,25 @@ final class Pet {
     /** True while the pet is told to stay in place. */
     boolean sitting;
 
-    /** The maid dress the pet is wearing, or null when it is off. */
+    /** The block pieces worn by the pet (dress and/or handcuffs), or null when there are none. */
     Dress dress;
+
+    /** Maid dress switched on (it is hidden while in a 1x1 cage). */
+    boolean dressOn;
+
+    /** Handcuffs switched on. */
+    boolean cuffed;
+
+    /** Pet can't break blocks / can't hit players. */
+    boolean noBreak, noAttack;
+
+    /** Cage settings: size 1, 3, 5, 7 or 9, and material (index into CAGE_MATERIALS). */
+    int cageSize = 3;
+    int cageMat;
+
+    static final Material[] CAGE_MATERIALS = {Material.GLASS, Material.PINK_STAINED_GLASS, Material.PINK_WOOL, Material.IRON_BARS};
+    static final String[] CAGE_MATERIAL_NAMES = {"Glass", "Pink glass", "Pink wool", "Iron bars"};
+    static final int[] CAGE_SIZES = {1, 3, 5, 7, 9};
 
     /** Which dress style the owner picked (index into DressStyles). */
     int dressStyle;
