@@ -43,6 +43,10 @@ final class PetMenu implements InventoryHolder {
     static final int SLOT_HEEL = 34;
     static final int SLOT_BELL = 37;
     static final int SLOT_BLIND = 38;
+    static final int SLOT_REGION = 39;
+    static final int SLOT_TASK = 41;
+    static final int SLOT_ROPE = 42;
+    static final int SLOT_COOWNERS = 43;
     static final int SLOT_RELEASE = 40;
 
     final Kind kind;
@@ -191,12 +195,44 @@ final class PetMenu implements InventoryHolder {
         inv.setItem(SLOT_INVENTORY, item(Material.CHEST, "View inventory", NamedTextColor.AQUA,
                 "See what they are carrying.", "View only: you can't take or add items."));
 
-        inv.setItem(SLOT_RELEASE, item(Material.BARRIER, "Disown", NamedTextColor.DARK_RED,
-                "Frees them. They are no longer yours."));
+        boolean primary = master.getUniqueId().equals(data.masterId);
+        if (data.regionOn && data.region != null) {
+            inv.setItem(SLOT_REGION, item(Material.FILLED_MAP, "Region lock: ON (" + data.region.describe() + ")", NamedTextColor.GREEN,
+                    "They can't leave the border.", "Click to turn off."));
+        } else {
+            inv.setItem(SLOT_REGION, item(Material.MAP, "Region lock: OFF", NamedTextColor.GRAY,
+                    "Uses the border you marked with the stick.", "Get the stick with /pets region wand.",
+                    "Left-click one corner, right-click the other.", "Click here to lock them in."));
+        }
+        if (data.task != null) {
+            inv.setItem(SLOT_TASK, item(Material.WRITABLE_BOOK, "Task: " + data.task.title(), NamedTextColor.GOLD,
+                    "Progress: " + data.task.progress + "/" + data.task.amount, "Click to cancel the task."));
+        } else {
+            inv.setItem(SLOT_TASK, item(Material.WRITABLE_BOOK, "Task: none", NamedTextColor.GRAY,
+                    "Give one with:", "/pets task " + pet.getName() + " fetch 10 cobblestone", "(or: mine 10 stone)"));
+        }
+        inv.setItem(SLOT_ROPE, item(Material.STRING, "Rope: " + Pet.ROPE_NAMES[data.ropeStyle], NamedTextColor.YELLOW,
+                "Click to change the leash look."));
+        List<String> names = new ArrayList<>();
+        for (java.util.UUID u : data.coOwners) {
+            String n = Bukkit.getOfflinePlayer(u).getName();
+            names.add(n != null ? n : "unknown");
+        }
+        inv.setItem(SLOT_COOWNERS, item(Material.PLAYER_HEAD, "Co-owners: " + (names.isEmpty() ? "none" : String.join(", ", names)),
+                NamedTextColor.AQUA, "Share with /pets share " + pet.getName() + " <player>",
+                "Remove with /pets unshare " + pet.getName() + " <player>"));
+
+        if (primary) {
+            inv.setItem(SLOT_RELEASE, item(Material.BARRIER, "Disown", NamedTextColor.DARK_RED,
+                    "Frees them. They are no longer yours."));
+        } else {
+            inv.setItem(SLOT_RELEASE, item(Material.GRAY_DYE, "Disown", NamedTextColor.DARK_GRAY,
+                    "Only the main owner can disown."));
+        }
         return menu;
     }
 
-    private static ItemStack item(Material material, String name, NamedTextColor color, String... lore) {
+    static ItemStack item(Material material, String name, NamedTextColor color, String... lore) {
         ItemStack stack = new ItemStack(material);
         ItemMeta meta = stack.getItemMeta();
         meta.displayName(label(name, color));

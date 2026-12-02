@@ -4,6 +4,14 @@ import org.bukkit.Material;
 import org.bukkit.entity.Chicken;
 import org.bukkit.entity.LeashHitch;
 
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.configuration.ConfigurationSection;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /** State for one owned player. */
@@ -97,6 +105,113 @@ final class Pet {
 
     /** Whether the pet could fly before we switched it off, so we can give it back. */
     boolean hadFlight;
+
+    /** Other players the owner let control this pet (everything except disowning and sharing). */
+    final Set<UUID> coOwners = new HashSet<>();
+
+    /** Who "Come here" walks the pet to (the player who pressed it). Null = the owner. */
+    UUID comeTarget;
+
+    /** Border: the pet can't leave this area while regionOn. */
+    boolean regionOn;
+    Region region;
+
+    /** The job the owner gave the pet, or null. */
+    Task task;
+
+    /** Rope look: 0 = the normal lead, others are drawn with particles. */
+    int ropeStyle;
+    static final String[] ROPE_NAMES = {"Vanilla lead", "Pink", "Red", "Blue", "Purple", "Gold", "Green", "Rainbow", "Hearts", "Sparkles"};
+
+    /** Copies the settings an owner can choose in advance (the setup wizard). */
+    void copySettingsFrom(Pet d) {
+        leashLevel = d.leashLevel;
+        speedLevel = d.speedLevel;
+        ropeStyle = d.ropeStyle;
+        cageSize = d.cageSize;
+        cageMat = d.cageMat;
+        dressOn = d.dressOn;
+        dressStyle = d.dressStyle;
+        noBreak = d.noBreak;
+        noAttack = d.noAttack;
+        cuffEffects = d.cuffEffects;
+        bell = d.bell;
+    }
+
+    void save(ConfigurationSection c) {
+        c.set("leashed", cage != null ? wasLeashed : leashed);
+        c.set("free-will", freeWill);
+        c.set("dress", dressOn);
+        c.set("dress-style", dressStyle);
+        c.set("cuffed", cuffed);
+        c.set("no-break", noBreak);
+        c.set("no-attack", noAttack);
+        c.set("cage-size", cageSize);
+        c.set("cage-material", cageMat);
+        c.set("leash-level", leashLevel);
+        c.set("speed-level", speedLevel);
+        c.set("cuff-effects", cuffEffects);
+        c.set("heel", heel);
+        c.set("bell", bell);
+        c.set("blind", blind);
+        c.set("rope-style", ropeStyle);
+        c.set("stay-radius", stayRadiusIdx);
+        if (stay && stayLoc != null && stayLoc.getWorld() != null) {
+            c.set("stay-world", stayLoc.getWorld().getUID().toString());
+            c.set("stay-x", stayLoc.getX());
+            c.set("stay-y", stayLoc.getY());
+            c.set("stay-z", stayLoc.getZ());
+        } else {
+            c.set("stay-world", "");
+        }
+        List<String> co = new ArrayList<>();
+        for (UUID u : coOwners) co.add(u.toString());
+        c.set("co-owners", co);
+        c.set("region-on", regionOn);
+        if (region != null) region.save(c.createSection("region"));
+        if (task != null && !task.done()) task.save(c.createSection("task"));
+    }
+
+    void load(ConfigurationSection c) {
+        freeWill = c.getBoolean("free-will", false);
+        leashed = c.getBoolean("leashed", true) && !freeWill;
+        dressOn = c.getBoolean("dress", false);
+        dressStyle = Math.max(0, Math.min(c.getInt("dress-style", 0), DressStyles.STYLES.length - 1));
+        cuffed = c.getBoolean("cuffed", false);
+        noBreak = c.getBoolean("no-break", false);
+        noAttack = c.getBoolean("no-attack", false);
+        int size = c.getInt("cage-size", 3);
+        cageSize = 3;
+        for (int s : CAGE_SIZES) if (s == size) cageSize = s;
+        cageMat = Math.max(0, Math.min(c.getInt("cage-material", 0), CAGE_MATERIALS.length - 1));
+        leashLevel = Math.max(0, Math.min(c.getInt("leash-level", 1), LEASH_NAMES.length - 1));
+        speedLevel = Math.max(0, Math.min(c.getInt("speed-level", 0), SPEED_NAMES.length - 1));
+        cuffEffects = c.getBoolean("cuff-effects", true);
+        heel = c.getBoolean("heel", false);
+        bell = c.getBoolean("bell", false);
+        blind = c.getBoolean("blind", false);
+        ropeStyle = Math.max(0, Math.min(c.getInt("rope-style", 0), ROPE_NAMES.length - 1));
+        stayRadiusIdx = Math.max(0, Math.min(c.getInt("stay-radius", 1), STAY_RADII.length - 1));
+        String sw = c.getString("stay-world", "");
+        if (!sw.isEmpty()) {
+            try {
+                org.bukkit.World w = Bukkit.getWorld(UUID.fromString(sw));
+                if (w != null) {
+                    stayLoc = new Location(w, c.getDouble("stay-x"), c.getDouble("stay-y"), c.getDouble("stay-z"));
+                    stay = true;
+                }
+            } catch (IllegalArgumentException ignored) { }
+        }
+        coOwners.clear();
+        for (String u : c.getStringList("co-owners")) {
+            try {
+                coOwners.add(UUID.fromString(u));
+            } catch (IllegalArgumentException ignored) { }
+        }
+        region = Region.load(c.getConfigurationSection("region"));
+        regionOn = c.getBoolean("region-on", false) && region != null;
+        task = Task.load(c.getConfigurationSection("task"));
+    }
 
     Pet(UUID masterId, UUID petId) {
         this.masterId = masterId;

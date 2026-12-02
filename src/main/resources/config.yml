@@ -40,3 +40,7 @@ dress-height-adjust: 0.0
 
 # Leashed pets can't fly (creative flight, /fly, elytra). They get it back when the leash comes off.
 block-flying-while-leashed: true
+
+# Write what happens (leashing, menu buttons, tasks, sharing) to plugins/PlayerLeash/logs/<date>.log
+# Staff can read today's log in game with /playerleash log [lines]
+log-actions: true

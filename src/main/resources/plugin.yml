@@ -23,7 +23,7 @@ commands:
     permission: playerleash.use
   playerleash:
     description: Admin command.
-    usage: /playerleash reload
+    usage: /playerleash reload | /playerleash log [lines]
     permission: playerleash.admin
 
 permissions:
