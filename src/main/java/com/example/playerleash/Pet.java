@@ -142,6 +142,15 @@ final class Pet {
         return LEVEL_TITLES[Math.min(level(), LEVEL_TITLES.length) - 1];
     }
 
+    /** Parade: follow this player (the pet in front) instead of the owner. */
+    UUID followId;
+    boolean parade;
+
+    /** Patrol: walk between the points of this route (an owner's route name), or null. */
+    String patrolRoute;
+    int patrolIdx;
+    long patrolWait;
+
     /** Glowing outline so the pet is easy to find. */
     boolean marker;
     boolean markerOn;
@@ -230,6 +239,7 @@ final class Pet {
         }
         c.set("xp", xp);
         c.set("marker", marker);
+        c.set("patrol-route", patrolRoute == null ? "" : patrolRoute);
         c.set("alert", alertIdx);
         c.set("auto-sit", autoSitIdx);
         for (Map.Entry<UUID, java.util.EnumSet<CoPerm>> en : coPerms.entrySet()) {
@@ -297,6 +307,8 @@ final class Pet {
         }
         xp = Math.max(0, c.getInt("xp", 0));
         marker = c.getBoolean("marker", false);
+        String pr = c.getString("patrol-route", "");
+        patrolRoute = pr.isEmpty() ? null : pr;
         alertIdx = Math.max(0, Math.min(c.getInt("alert", 0), ALERT_DIST.length - 1));
         autoSitIdx = Math.max(0, Math.min(c.getInt("auto-sit", 0), AUTOSIT_SECS.length - 1));
         coPerms.clear();
