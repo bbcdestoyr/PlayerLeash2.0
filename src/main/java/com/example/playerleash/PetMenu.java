@@ -45,7 +45,6 @@ final class PetMenu implements InventoryHolder {
     static final int SLOT_BLIND = 38;
     static final int SLOT_REGION = 39;
     static final int SLOT_TASK = 41;
-    static final int SLOT_ROPE = 42;
     static final int SLOT_COOWNERS = 43;
     static final int SLOT_AUTOSIT = 45;
     static final int SLOT_MARKER = 51;
@@ -258,8 +257,6 @@ final class PetMenu implements InventoryHolder {
             inv.setItem(SLOT_TASK, item(Material.WRITABLE_BOOK, "Tasks: none", NamedTextColor.GRAY,
                     "Give one with:", "/pets task " + pet.getName() + " fetch 10 cobblestone", "(or: mine 10 stone, up to 5 at once)"));
         }
-        inv.setItem(SLOT_ROPE, item(Material.STRING, "Rope: " + Pet.ROPE_NAMES[data.ropeStyle], NamedTextColor.YELLOW,
-                "Click to change the leash look."));
         List<String> names = new ArrayList<>();
         for (java.util.UUID u : data.coOwners) {
             String n = Bukkit.getOfflinePlayer(u).getName();

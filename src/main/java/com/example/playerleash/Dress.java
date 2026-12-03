@@ -6,7 +6,7 @@ import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Pose;
 import org.bukkit.util.Transformation;
-import org.joml.AxisAngle4f;
+import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 import java.util.ArrayList;
@@ -152,11 +152,10 @@ final class Dress {
             float y = p.y() + sneak;
             if (riding) y = y - attachHeight + heightAdjust;
             BlockDisplay d = displays.get(i);
-            d.setTransformation(new Transformation(
-                    new Vector3f(p.x() - p.w() / 2f, y, p.z() - p.d() / 2f),
-                    new AxisAngle4f(),
-                    new Vector3f(p.w(), p.h(), p.d()),
-                    new AxisAngle4f()));
+            // Parts are boxes given by their centre; turn them about the centre, then move them into place.
+            Quaternionf q = new Quaternionf().rotateY((float) Math.toRadians(p.yaw())).rotateX((float) Math.toRadians(p.tilt()));
+            Vector3f t = new Vector3f(-p.w() / 2f, -p.h() / 2f, -p.d() / 2f).rotate(q).add(p.x(), y, p.z());
+            d.setTransformation(new Transformation(t, q, new Vector3f(p.w(), p.h(), p.d()), new Quaternionf()));
             d.setViewRange(mode == 2 ? 0f : 1f);
         }
     }

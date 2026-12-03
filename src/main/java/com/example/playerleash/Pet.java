@@ -178,15 +178,11 @@ final class Pet {
 
     long lastCall;
 
-    /** Rope look: 0 = the normal lead, others are drawn with particles. */
-    int ropeStyle;
-    static final String[] ROPE_NAMES = {"Vanilla lead", "Pink", "Red", "Blue", "Purple", "Gold", "Green", "Rainbow", "Hearts", "Sparkles"};
 
     /** Copies the settings an owner can choose in advance (the setup wizard). */
     void copySettingsFrom(Pet d) {
         leashLevel = d.leashLevel;
         speedLevel = d.speedLevel;
-        ropeStyle = d.ropeStyle;
         cageSize = d.cageSize;
         cageMat = d.cageMat;
         dressOn = d.dressOn;
@@ -215,7 +211,6 @@ final class Pet {
         c.set("heel", heel);
         c.set("bell", bell);
         c.set("blind", blind);
-        c.set("rope-style", ropeStyle);
         c.set("stay-radius", stayRadiusIdx);
         if (stay && stayLoc != null && stayLoc.getWorld() != null) {
             c.set("stay-world", stayLoc.getWorld().getUID().toString());
@@ -273,7 +268,6 @@ final class Pet {
         heel = c.getBoolean("heel", false);
         bell = c.getBoolean("bell", false);
         blind = c.getBoolean("blind", false);
-        ropeStyle = Math.max(0, Math.min(c.getInt("rope-style", 0), ROPE_NAMES.length - 1));
         stayRadiusIdx = Math.max(0, Math.min(c.getInt("stay-radius", 1), STAY_RADII.length - 1));
         String sw = c.getString("stay-world", "");
         if (!sw.isEmpty()) {
