@@ -12,6 +12,7 @@ import org.bukkit.inventory.ItemStack;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -141,6 +142,33 @@ final class Pet {
         return LEVEL_TITLES[Math.min(level(), LEVEL_TITLES.length) - 1];
     }
 
+    /** Glowing outline so the pet is easy to find. */
+    boolean marker;
+    boolean markerOn;
+
+    /** Warn the owner when the pet is further away than ALERT_DIST[alertIdx] (0 = off). */
+    int alertIdx;
+    static final int[] ALERT_DIST = {0, 30, 60, 100};
+    boolean alerted;
+
+    /** Sit down automatically after standing still for AUTOSIT_SECS[autoSitIdx] seconds (0 = off). */
+    int autoSitIdx;
+    static final int[] AUTOSIT_SECS = {0, 30, 60, 120, 300};
+    long lastMoveTick;
+
+    /** What each co-owner may do. Missing = everything. */
+    final java.util.Map<UUID, java.util.EnumSet<CoPerm>> coPerms = new java.util.HashMap<>();
+
+    /** Guests: co-owners whose access ends at this time (ms). */
+    final java.util.Map<UUID, Long> guestUntil = new java.util.HashMap<>();
+
+    boolean allows(UUID who, CoPerm perm) {
+        if (who.equals(masterId)) return true;
+        if (!coOwners.contains(who)) return false;
+        java.util.EnumSet<CoPerm> set = coPerms.get(who);
+        return set == null || set.contains(perm);
+    }
+
     /** Where the pet respawns, or null. */
     Location home;
 
@@ -167,6 +195,8 @@ final class Pet {
         noAttack = d.noAttack;
         cuffEffects = d.cuffEffects;
         bell = d.bell;
+        alertIdx = d.alertIdx;
+        autoSitIdx = d.autoSitIdx;
     }
 
     void save(ConfigurationSection c) {
@@ -204,6 +234,15 @@ final class Pet {
             if (!tasks.get(i).done()) tasks.get(i).save(c.createSection("tasks." + i));
         }
         c.set("xp", xp);
+        c.set("marker", marker);
+        c.set("alert", alertIdx);
+        c.set("auto-sit", autoSitIdx);
+        for (Map.Entry<UUID, java.util.EnumSet<CoPerm>> en : coPerms.entrySet()) {
+            List<String> names = new ArrayList<>();
+            for (CoPerm cp : en.getValue()) names.add(cp.name());
+            c.set("co-perms." + en.getKey(), names);
+        }
+        for (Map.Entry<UUID, Long> en : guestUntil.entrySet()) c.set("guest-until." + en.getKey(), en.getValue());
         if (home != null && home.getWorld() != null) {
             c.set("home-world", home.getWorld().getUID().toString());
             c.set("home-x", home.getX());
@@ -263,6 +302,33 @@ final class Pet {
             }
         }
         xp = Math.max(0, c.getInt("xp", 0));
+        marker = c.getBoolean("marker", false);
+        alertIdx = Math.max(0, Math.min(c.getInt("alert", 0), ALERT_DIST.length - 1));
+        autoSitIdx = Math.max(0, Math.min(c.getInt("auto-sit", 0), AUTOSIT_SECS.length - 1));
+        coPerms.clear();
+        ConfigurationSection cps = c.getConfigurationSection("co-perms");
+        if (cps != null) {
+            for (String k : cps.getKeys(false)) {
+                try {
+                    java.util.EnumSet<CoPerm> set = java.util.EnumSet.noneOf(CoPerm.class);
+                    for (String n : cps.getStringList(k)) {
+                        try {
+                            set.add(CoPerm.valueOf(n));
+                        } catch (IllegalArgumentException ignored) { }
+                    }
+                    coPerms.put(UUID.fromString(k), set);
+                } catch (IllegalArgumentException ignored) { }
+            }
+        }
+        guestUntil.clear();
+        ConfigurationSection gus = c.getConfigurationSection("guest-until");
+        if (gus != null) {
+            for (String k : gus.getKeys(false)) {
+                try {
+                    guestUntil.put(UUID.fromString(k), gus.getLong(k));
+                } catch (IllegalArgumentException ignored) { }
+            }
+        }
         home = null;
         String hw = c.getString("home-world", "");
         if (!hw.isEmpty()) {

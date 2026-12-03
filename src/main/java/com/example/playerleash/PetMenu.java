@@ -47,6 +47,10 @@ final class PetMenu implements InventoryHolder {
     static final int SLOT_TASK = 41;
     static final int SLOT_ROPE = 42;
     static final int SLOT_COOWNERS = 43;
+    static final int SLOT_AUTOSIT = 45;
+    static final int SLOT_MARKER = 51;
+    static final int SLOT_PING = 52;
+    static final int SLOT_ALERT = 53;
     static final int SLOT_LEVEL = 46;
     static final int SLOT_HOME = 47;
     static final int SLOT_GOHOME = 48;
@@ -219,6 +223,19 @@ final class PetMenu implements InventoryHolder {
         inv.setItem(SLOT_KENNEL, item(Material.BARREL, "Kennels: " + (kennels.isEmpty() ? "none" : String.join(", ", kennels)),
                 NamedTextColor.YELLOW, "Save a spot: /pets kennel set <name>",
                 "Send them: /pets kennel send " + pet.getName() + " <name> [cage]"));
+        inv.setItem(SLOT_AUTOSIT, item(Material.OAK_STAIRS,
+                data.autoSitIdx == 0 ? "Auto-sit: OFF" : "Auto-sit: after " + Pet.AUTOSIT_SECS[data.autoSitIdx] + "s",
+                data.autoSitIdx == 0 ? NamedTextColor.GRAY : NamedTextColor.GREEN,
+                "They sit down after standing still.", "Click to change: off, 30s, 1m, 2m, 5m."));
+        inv.setItem(SLOT_MARKER, item(Material.GLOWSTONE_DUST, data.marker ? "Marker: ON" : "Marker: OFF",
+                data.marker ? NamedTextColor.GREEN : NamedTextColor.GRAY,
+                "A glowing outline so you can spot them.", "Click to toggle."));
+        inv.setItem(SLOT_PING, item(Material.COMPASS, "Find them", NamedTextColor.AQUA,
+                "Shows the distance and direction,", "points your compass at them", "and draws a short trail."));
+        inv.setItem(SLOT_ALERT, item(Material.BELL,
+                data.alertIdx == 0 ? "Distance alert: OFF" : "Distance alert: " + Pet.ALERT_DIST[data.alertIdx] + " blocks",
+                data.alertIdx == 0 ? NamedTextColor.GRAY : NamedTextColor.GREEN,
+                "A warning when they get this far away.", "Click to change: off, 30, 60, 100."));
         inv.setItem(SLOT_GIFT, item(Material.ENDER_CHEST, "Gift box (" + data.gifts.size() + " stacks)", NamedTextColor.LIGHT_PURPLE,
                 "Put presents in for them to collect.", "They open it with /gifts."));
 

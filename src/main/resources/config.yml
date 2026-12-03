@@ -44,3 +44,9 @@ block-flying-while-leashed: true
 # Write what happens (leashing, menu buttons, tasks, sharing) to plugins/PlayerLeash/logs/<date>.log
 # Staff can read today's log in game with /playerleash log [lines]
 log-actions: true
+
+# Minutes your pets stay unlocked after typing /pets pin unlock <pin>
+pin-unlock-minutes: 10
+
+# Copy pets.yml into plugins/PlayerLeash/backups every time the server starts (the newest 20 are kept)
+backup-on-start: true
