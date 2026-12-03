@@ -77,6 +77,9 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
     private NamespacedKey remoteKey;
     private NamespacedKey slowKey;
     private NamespacedKey wandKey;
+    private record TransferReq(UUID fromId, UUID petId, long expiresAt) {}
+    private final Map<UUID, TransferReq> transfers = new HashMap<>();             // key = player asked to take over
+    private final Map<UUID, Map<String, Location>> kennels = new HashMap<>();   // key = owner
     private boolean logActions;
     private final Map<UUID, Pet> defaults = new HashMap<>();          // setup wizard choices, key = owner
     private final Map<UUID, ShareReq> shares = new HashMap<>();       // key = player being invited
@@ -111,6 +114,9 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
+        for (Player pl : Bukkit.getOnlinePlayers()) {
+            if (pl.getOpenInventory().getTopInventory().getHolder() instanceof GiftBox) pl.closeInventory();
+        }
         for (Pet p : new ArrayList<>(pets.values())) suspend(p);
     }
 
@@ -160,6 +166,9 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
                 loadSettings();
                 sender.sendMessage(Component.text("PlayerLeash reloaded."));
+            } else if (args.length == 1 && args[0].equalsIgnoreCase("list")) {
+                if (sender instanceof Player staff) openAdmin(staff, 0);
+                else sender.sendMessage(Component.text("Players only."));
             } else if (args.length >= 1 && args[0].equalsIgnoreCase("log")) {
                 int n = 15;
                 if (args.length >= 2) {
@@ -178,7 +187,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                     sender.sendMessage(Component.text("Couldn't read the log."));
                 }
             } else {
-                sender.sendMessage(Component.text("Usage: /playerleash reload | /playerleash log [lines]"));
+                sender.sendMessage(Component.text("Usage: /playerleash reload | log [lines] | list"));
             }
             return true;
         }
@@ -192,6 +201,13 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             case "leash" -> handleLeashCommand(player, args);
             case "unleash" -> handleUnleashCommand(player, args);
             case "pets" -> handlePetsCommand(player, args);
+            case "callowner" -> handleCallOwner(player);
+            case "pc" -> handlePetChat(player, args);
+            case "gifts" -> {
+                Pet mine = pets.get(player.getUniqueId());
+                if (mine == null) send(player, "<gray>You aren't anyone's pet.");
+                else openGift(player, mine);
+            }
             case "petremote" -> {
                 if (controlled(player.getUniqueId()).isEmpty()) {
                     send(player, "<red>You have no pets.");
@@ -272,18 +288,33 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             case "task" -> {
                 Pet found = args.length >= 3 ? findControlled(player, args[1]) : null;
                 if (found == null) {
-                    send(player, "<yellow>Usage: /pets task <pet> fetch|mine <amount> <item>  or  /pets task <pet> clear");
+                    send(player, "<yellow>Usage: /pets task <pet> fetch|mine <amount> <item>  or  /pets task <pet> clear [number]");
                     return;
                 }
                 if (args[2].equalsIgnoreCase("clear")) {
-                    found.task = null;
-                    send(player, "<green>Task cleared.");
+                    if (args.length == 4) {
+                        try {
+                            int idx = Integer.parseInt(args[3]) - 1;
+                            if (idx < 0 || idx >= found.tasks.size()) throw new NumberFormatException();
+                            found.tasks.remove(idx);
+                        } catch (NumberFormatException ex) {
+                            send(player, "<red>There is no task with that number.");
+                            return;
+                        }
+                    } else {
+                        found.tasks.clear();
+                    }
+                    send(player, "<green>Done.");
                     saveData();
                     return;
                 }
                 boolean mine = args[2].equalsIgnoreCase("mine");
                 if (args.length != 5 || (!mine && !args[2].equalsIgnoreCase("fetch"))) {
                     send(player, "<yellow>Usage: /pets task <pet> fetch|mine <amount> <item>");
+                    return;
+                }
+                if (found.tasks.size() >= Pet.MAX_TASKS) {
+                    send(player, "<red>They already have " + Pet.MAX_TASKS + " tasks.");
                     return;
                 }
                 int amount;
@@ -298,11 +329,164 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                     send(player, "<red>I don't know that " + (mine ? "block" : "item") + ", or the amount is not 1 to 2304.");
                     return;
                 }
-                found.task = new Task(mine, m, amount, 0);
+                Task t = new Task(mine, m, amount, 0);
+                found.tasks.add(t);
                 Player pet = Bukkit.getPlayer(found.petId);
-                send(player, "<green>Task given: " + found.task.title() + ".");
-                if (pet != null) send(pet, "<gold>New task: " + found.task.title() + ".");
-                log(player.getName() + " -> " + nameOf(found.petId) + ": task " + found.task.title());
+                send(player, "<green>Task given: " + t.title() + ".");
+                if (pet != null) send(pet, "<gold>New task: " + t.title() + ".");
+                log(player.getName() + " -> " + nameOf(found.petId) + ": task " + t.title());
+                saveData();
+            }
+            case "home" -> {
+                Pet found = args.length == 3 ? findControlled(player, args[1]) : null;
+                Player pet = found == null ? null : Bukkit.getPlayer(found.petId);
+                if (found == null || pet == null) {
+                    send(player, "<yellow>Usage: /pets home <pet> set|clear|go");
+                    return;
+                }
+                switch (args[2].toLowerCase()) {
+                    case "set" -> {
+                        found.home = player.getLocation().clone();
+                        send(player, "<green>" + pet.getName() + "'s home bed is where you stand.");
+                    }
+                    case "clear" -> {
+                        found.home = null;
+                        send(player, "<green>Home bed cleared.");
+                    }
+                    case "go" -> {
+                        if (found.home == null) send(player, "<red>No home bed is set.");
+                        else if (found.cage != null) send(player, "<red>They are in a cage.");
+                        else {
+                            found.sitting = false;
+                            found.comeUntil = 0;
+                            pet.teleport(found.home);
+                        }
+                    }
+                    default -> send(player, "<yellow>Usage: /pets home <pet> set|clear|go");
+                }
+                log(player.getName() + " -> " + pet.getName() + ": home " + args[2]);
+                saveData();
+            }
+            case "kennel" -> {
+                Map<String, Location> mine = kennels.computeIfAbsent(me, k -> new LinkedHashMap<>());
+                String what = args.length >= 2 ? args[1].toLowerCase() : "list";
+                switch (what) {
+                    case "set" -> {
+                        if (args.length != 3 || !args[2].matches("[A-Za-z0-9_-]{1,16}")) {
+                            send(player, "<yellow>Usage: /pets kennel set <name>  (letters, numbers, - and _, up to 16)");
+                        } else if (mine.size() >= 10 && !mine.containsKey(args[2])) {
+                            send(player, "<red>You can have 10 kennels at most.");
+                        } else {
+                            mine.put(args[2], player.getLocation().clone());
+                            send(player, "<green>Kennel " + args[2] + " saved here.");
+                            saveData();
+                        }
+                    }
+                    case "remove" -> {
+                        if (args.length == 3 && mine.remove(args[2]) != null) {
+                            send(player, "<green>Kennel removed.");
+                            saveData();
+                        } else {
+                            send(player, "<red>No kennel with that name.");
+                        }
+                    }
+                    case "send" -> {
+                        Pet found = args.length >= 4 ? findControlled(player, args[2]) : null;
+                        Location spot = args.length >= 4 ? mine.get(args[3]) : null;
+                        Player pet = found == null ? null : Bukkit.getPlayer(found.petId);
+                        if (found == null || pet == null || spot == null) {
+                            send(player, "<yellow>Usage: /pets kennel send <pet> <name> [cage]");
+                            return;
+                        }
+                        if (found.cage != null || found.carried) {
+                            send(player, "<red>They are caged or being carried.");
+                            return;
+                        }
+                        found.sitting = false;
+                        found.comeUntil = 0;
+                        pet.teleport(spot);
+                        if (args.length >= 5 && args[4].equalsIgnoreCase("cage")) toggleCage(player, pet, found);
+                        log(player.getName() + " -> " + pet.getName() + ": kennel " + args[3]);
+                        saveData();
+                    }
+                    default -> {
+                        if (mine.isEmpty()) send(player, "<gray>No kennels yet. Stand somewhere and use /pets kennel set <name>.");
+                        for (Map.Entry<String, Location> k : mine.entrySet()) {
+                            Location l = k.getValue();
+                            send(player, "<white>" + k.getKey() + " <gray>(" + l.getBlockX() + ", " + l.getBlockY() + ", " + l.getBlockZ() + ")");
+                        }
+                    }
+                }
+            }
+            case "gift" -> {
+                Pet found = args.length == 2 ? findControlled(player, args[1]) : null;
+                if (found == null) {
+                    send(player, "<yellow>Usage: /pets gift <pet>");
+                    return;
+                }
+                openGift(player, found);
+            }
+            case "transfer" -> {
+                Pet found = args.length == 3 ? findControlled(player, args[1]) : null;
+                if (found == null || !found.masterId.equals(me)) {
+                    send(player, "<yellow>Usage: /pets transfer <your pet> <player>  (only the main owner can hand over)");
+                    return;
+                }
+                Player target = Bukkit.getPlayerExact(args[2]);
+                if (target == null || target.equals(player) || target.getUniqueId().equals(found.petId)
+                        || pets.containsKey(target.getUniqueId())) {
+                    send(player, "<red>That player can't take over.");
+                    return;
+                }
+                if (maxPets > 0 && ownedCount(target.getUniqueId()) >= maxPets) {
+                    send(player, "<red>" + target.getName() + " has too many pets already.");
+                    return;
+                }
+                transfers.put(target.getUniqueId(), new TransferReq(me, found.petId, System.currentTimeMillis() + timeoutSeconds * 1000L));
+                send(player, "<green>Asked " + target.getName() + " to take over " + nameOf(found.petId) + ".");
+                send(target, "<gold>" + player.getName() + " wants to hand " + nameOf(found.petId) + " over to you. Stand near them, then: "
+                        + "<click:run_command:'/pets taccept " + player.getName() + "'><hover:show_text:'Accept'><green>[Accept]</green></hover></click> "
+                        + "<click:run_command:'/pets tdecline " + player.getName() + "'><hover:show_text:'Decline'><red>[Decline]</red></hover></click>");
+            }
+            case "taccept", "tdecline" -> {
+                TransferReq req = transfers.get(me);
+                Player from = args.length == 2 ? Bukkit.getPlayerExact(args[1]) : null;
+                if (req == null || from == null || !req.fromId().equals(from.getUniqueId())) {
+                    send(player, "<red>You have no hand-over request from that player.");
+                    return;
+                }
+                Pet p = pets.get(req.petId());
+                Player pet = p == null ? null : Bukkit.getPlayer(p.petId);
+                if (sub.equals("tdecline") || p == null || pet == null || !p.masterId.equals(from.getUniqueId())) {
+                    transfers.remove(me);
+                    send(player, "<gray>Declined.");
+                    send(from, "<gray>" + player.getName() + " declined.");
+                    return;
+                }
+                if (!pet.getWorld().equals(player.getWorld()) || pet.getLocation().distance(player.getLocation()) > 10) {
+                    send(player, "<red>Stand within 10 blocks of " + pet.getName() + " first, then accept again.");
+                    return;
+                }
+                transfers.remove(me);
+                p.masterId = me;
+                p.coOwners.remove(me);
+                p.comeTarget = null;
+                if (p.hitch != null) {
+                    LeashHitch h = p.hitch;
+                    p.hitch = null;
+                    cleanupHitch(h);
+                }
+                if (p.carried) {
+                    p.carried = false;
+                    from.removePassenger(pet);
+                }
+                if (p.leashed) relink(p);
+                giveRemote(player);
+                if (controlled(from.getUniqueId()).isEmpty()) removeRemotes(from);
+                send(player, "<green>" + pet.getName() + " is now yours.");
+                send(from, "<green>" + pet.getName() + " now belongs to " + player.getName() + ".");
+                send(pet, "<yellow>You now belong to " + player.getName() + ".");
+                log("TRANSFER " + from.getName() + " -> " + player.getName() + " for " + pet.getName());
                 saveData();
             }
             case "share" -> {
@@ -379,7 +563,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 for (Pet p : online) {
                     String n = nameOf(p.petId);
                     String tag = p.masterId.equals(me) ? "" : " <dark_aqua>(shared)";
-                    send(player, "<white>" + n + tag + " <gray>(" + status(p) + ") "
+                    send(player, "<white>" + n + tag + " <gold>Lv" + p.level() + " <gray>(" + status(p) + ") "
                             + "<click:run_command:'/pets bring " + n + "'><hover:show_text:'Teleport " + n + " to you'><green>[Bring]</green></hover></click> "
                             + "<click:run_command:'/pets go " + n + "'><hover:show_text:'Teleport to " + n + "'><aqua>[Go]</aqua></hover></click>");
                 }
@@ -387,6 +571,166 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                     send(player, "<white>" + b.petName() + " <dark_gray>(offline)");
                 }
             }
+        }
+    }
+
+    private void openGift(Player viewer, Pet p) {
+        if (p.giftViewer != null) {
+            Player v = Bukkit.getPlayer(p.giftViewer);
+            if (v != null && v.getOpenInventory().getTopInventory().getHolder() instanceof GiftBox) {
+                send(viewer, "<gray>Someone else has the gift box open right now.");
+                return;
+            }
+        }
+        p.giftViewer = viewer.getUniqueId();
+        viewer.openInventory(GiftBox.create(p, nameOf(p.petId)).getInventory());
+    }
+
+    private void saveGiftBox(GiftBox gb, org.bukkit.entity.HumanEntity who) {
+        gb.saved = true;
+        Pet p = pets.get(gb.petId);
+        ItemStack[] contents = gb.getInventory().getContents();
+        if (p == null) {
+            if (who instanceof Player pl) {
+                for (ItemStack it : contents) {
+                    if (it == null) continue;
+                    pl.getInventory().addItem(it).values().forEach(left -> pl.getWorld().dropItemNaturally(pl.getLocation(), left));
+                }
+            }
+            return;
+        }
+        p.gifts.clear();
+        for (ItemStack it : contents) if (it != null && !it.getType().isAir()) p.gifts.add(it.clone());
+        p.giftViewer = null;
+        Player pet = Bukkit.getPlayer(p.petId);
+        if (pet != null && !who.getUniqueId().equals(p.petId) && !p.gifts.isEmpty()) {
+            send(pet, "<light_purple>A gift is waiting for you. Open it with /gifts.");
+        }
+        log(who.getName() + " gift box of " + nameOf(p.petId) + ": " + p.gifts.size() + " stacks");
+        saveData();
+    }
+
+    @EventHandler
+    public void onGiftClose(org.bukkit.event.inventory.InventoryCloseEvent e) {
+        if (e.getInventory().getHolder() instanceof GiftBox gb && !gb.saved) saveGiftBox(gb, e.getPlayer());
+    }
+
+    private void returnGifts(Pet p, Player pet) {
+        for (ItemStack it : p.gifts) {
+            pet.getInventory().addItem(it).values().forEach(left -> pet.getWorld().dropItemNaturally(pet.getLocation(), left));
+        }
+        p.gifts.clear();
+    }
+
+    @EventHandler
+    public void onRespawn(org.bukkit.event.player.PlayerRespawnEvent e) {
+        Pet p = pets.get(e.getPlayer().getUniqueId());
+        if (p != null && p.home != null && p.home.getWorld() != null) e.setRespawnLocation(p.home);
+    }
+
+    private void openAdmin(Player staff, int page) {
+        List<AdminMenu.Entry> all = new ArrayList<>();
+        for (Pet p : pets.values()) {
+            all.add(new AdminMenu.Entry(p.petId, nameOf(p.petId), nameOf(p.masterId), true, status(p) + ", Lv" + p.level()));
+        }
+        for (Bond b : dormant.values()) {
+            all.add(new AdminMenu.Entry(b.petId(), b.petName(), b.masterName(), false, "offline"));
+        }
+        staff.openInventory(AdminMenu.create(page, all).getInventory());
+    }
+
+    @EventHandler
+    public void onAdminClick(InventoryClickEvent e) {
+        Inventory top = e.getView().getTopInventory();
+        if (!(top.getHolder() instanceof AdminMenu am)) return;
+        e.setCancelled(true);
+        if (!(e.getWhoClicked() instanceof Player staff) || !staff.hasPermission("playerleash.admin")
+                || e.getClickedInventory() != top) return;
+        int slot = e.getSlot();
+        if (slot == AdminMenu.PREV && am.page > 0) {
+            openAdmin(staff, am.page - 1);
+        } else if (slot == AdminMenu.NEXT) {
+            openAdmin(staff, am.page + 1);
+        } else if (slot < AdminMenu.PER_PAGE && slot < am.entries.size()) {
+            AdminMenu.Entry en = am.entries.get(slot);
+            if (e.isShiftClick()) {
+                freeByName(en.petName(), null);
+                send(staff, "<green>" + en.petName() + " was released.");
+                log("ADMIN RELEASE " + staff.getName() + " -> " + en.petName());
+                openAdmin(staff, am.page);
+            } else {
+                Player target = Bukkit.getPlayer(en.petId());
+                if (target == null) {
+                    send(staff, "<gray>" + en.petName() + " is offline.");
+                } else {
+                    staff.closeInventory();
+                    staff.teleport(target);
+                }
+            }
+        }
+    }
+
+    private void handleCallOwner(Player pet) {
+        Pet p = pets.get(pet.getUniqueId());
+        if (p == null) {
+            send(pet, "<gray>You aren't anyone's pet.");
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - p.lastCall < 10000L) {
+            send(pet, "<gray>Wait a few seconds before calling again.");
+            return;
+        }
+        p.lastCall = now;
+        List<UUID> who = new ArrayList<>(p.coOwners);
+        who.add(0, p.masterId);
+        for (UUID u : who) {
+            Player boss = Bukkit.getPlayer(u);
+            if (boss == null) continue;
+            send(boss, "<gold>" + pet.getName() + " is calling you. "
+                    + "<click:run_command:'/pets go " + pet.getName() + "'><hover:show_text:'Teleport to them'><aqua>[Go to them]</aqua></hover></click> "
+                    + "<click:run_command:'/pets bring " + pet.getName() + "'><hover:show_text:'Teleport them to you'><green>[Bring them]</green></hover></click>");
+            boss.playSound(boss.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BELL, 1f, 1.5f);
+        }
+        send(pet, "<gray>You called for your owner.");
+        log("CALL " + pet.getName());
+    }
+
+    private void handlePetChat(Player sender, String[] args) {
+        if (args.length == 0) {
+            send(sender, "<yellow>Usage: /pc <message>  (owners can also use /pc <pet> <message>)");
+            return;
+        }
+        List<Pet> groups = new ArrayList<>();
+        int start = 0;
+        Pet own = pets.get(sender.getUniqueId());
+        if (own != null) {
+            groups.add(own);
+        } else {
+            Pet named = args.length >= 2 ? findControlled(sender, args[0]) : null;
+            if (named != null) {
+                groups.add(named);
+                start = 1;
+            } else {
+                groups.addAll(controlled(sender.getUniqueId()));
+            }
+        }
+        if (groups.isEmpty()) {
+            send(sender, "<gray>You have nobody to talk to.");
+            return;
+        }
+        Component line = MM.deserialize("<dark_purple>[Pet chat] <white>" + sender.getName() + "<gray>: ")
+                .append(Component.text(String.join(" ", java.util.Arrays.copyOfRange(args, start, args.length))));
+        java.util.Set<UUID> heard = new java.util.HashSet<>();
+        for (Pet g : groups) {
+            heard.add(g.petId);
+            heard.add(g.masterId);
+            heard.addAll(g.coOwners);
+        }
+        heard.add(sender.getUniqueId());
+        for (UUID u : heard) {
+            Player pl = Bukkit.getPlayer(u);
+            if (pl != null) pl.sendMessage(line);
         }
     }
 
@@ -415,25 +759,48 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         player.openInventory(SettingsMenu.create(player.getUniqueId(), d).getInventory());
     }
 
-    private void addProgress(Pet p, Player pet, int amount) {
-        if (p.task == null) return;
-        p.task.progress += amount;
-        if (!p.task.done()) {
-            pet.sendActionBar(MM.deserialize("<gold>Task: " + p.task.title() + " <white>" + p.task.progress + "/" + p.task.amount));
+    private void notifyControllers(Pet p, String message) {
+        Player boss = Bukkit.getPlayer(p.masterId);
+        if (boss != null) send(boss, message);
+        for (UUID u : p.coOwners) {
+            Player co = Bukkit.getPlayer(u);
+            if (co != null) send(co, message);
+        }
+    }
+
+    private void addXp(Pet p, Player pet, int xp) {
+        int before = p.level();
+        p.xp += xp;
+        send(pet, "<gray>+" + xp + " XP");
+        if (p.level() > before) {
+            send(pet, "<gold>Level up! You are now level " + p.level() + " (" + p.levelTitle() + ").");
+            notifyControllers(p, "<gold>" + pet.getName() + " reached level " + p.level() + " (" + p.levelTitle() + ").");
+            log("LEVEL " + pet.getName() + " -> " + p.level());
+        }
+    }
+
+    private void addProgress(Pet p, Player pet, boolean mine, Material material, int amount) {
+        if (p.tasks.isEmpty()) return;
+        List<Task> finished = new ArrayList<>();
+        Task first = null;
+        for (Task t : p.tasks) {
+            if (t.mine != mine || t.material != material) continue;
+            if (first == null) first = t;
+            t.progress += amount;
+            if (t.done()) finished.add(t);
+        }
+        if (first == null) return;
+        if (finished.isEmpty()) {
+            pet.sendActionBar(MM.deserialize("<gold>Task: " + first.title() + " <white>" + first.progress + "/" + first.amount));
             return;
         }
-        String title = p.task.title();
-        p.task = null;
-        send(pet, "<green>Task complete: " + title + ".");
-        for (Pet ignored : List.of(p)) {
-            Player boss = Bukkit.getPlayer(p.masterId);
-            if (boss != null) send(boss, "<green>" + pet.getName() + " finished the task: " + title + ".");
-            for (UUID u : p.coOwners) {
-                Player co = Bukkit.getPlayer(u);
-                if (co != null) send(co, "<green>" + pet.getName() + " finished the task: " + title + ".");
-            }
+        for (Task t : finished) {
+            p.tasks.remove(t);
+            send(pet, "<green>Task complete: " + t.title() + ".");
+            notifyControllers(p, "<green>" + pet.getName() + " finished the task: " + t.title() + ".");
+            log("TASK DONE " + pet.getName() + ": " + t.title());
+            addXp(p, pet, 10 + Math.min(t.amount, 64) / 2);
         }
-        log("TASK DONE " + pet.getName() + ": " + title);
         saveData();
     }
 
@@ -441,16 +808,16 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
     public void onTaskPickup(org.bukkit.event.entity.EntityPickupItemEvent e) {
         if (!(e.getEntity() instanceof Player pl)) return;
         Pet p = pets.get(pl.getUniqueId());
-        if (p == null || p.task == null || p.task.mine) return;
+        if (p == null || p.tasks.isEmpty()) return;
         ItemStack st = e.getItem().getItemStack();
-        if (st.getType() == p.task.material) addProgress(p, pl, st.getAmount());
+        addProgress(p, pl, false, st.getType(), st.getAmount());
     }
 
     @EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
     public void onTaskBreak(BlockBreakEvent e) {
         Pet p = pets.get(e.getPlayer().getUniqueId());
-        if (p == null || p.task == null || !p.task.mine) return;
-        if (e.getBlock().getType() == p.task.material) addProgress(p, e.getPlayer(), 1);
+        if (p == null || p.tasks.isEmpty()) return;
+        addProgress(p, e.getPlayer(), true, e.getBlock().getType(), 1);
     }
 
     @EventHandler
@@ -502,6 +869,11 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             case PetMenu.SLOT_REGION -> "region lock";
             case PetMenu.SLOT_TASK -> "task";
             case PetMenu.SLOT_ROPE -> "rope style";
+            case PetMenu.SLOT_HOME -> "home bed";
+            case PetMenu.SLOT_GOHOME -> "go home";
+            case PetMenu.SLOT_GIFT -> "gift box";
+            case PetMenu.SLOT_KENNEL -> "kennels";
+            case PetMenu.SLOT_LEVEL -> "level";
             default -> "slot " + slot;
         };
     }
@@ -717,6 +1089,8 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
 
     /** Frees the pet for good. */
     private void release(Pet p, boolean notify) {
+        Player gifted = Bukkit.getPlayer(p.petId);
+        if (gifted != null && !p.gifts.isEmpty()) returnGifts(p, gifted);
         log("RELEASE " + nameOf(p.masterId) + " -> " + nameOf(p.petId));
         pets.remove(p.petId);
         dormant.remove(p.petId);
@@ -847,6 +1221,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         long now = System.currentTimeMillis();
         requests.values().removeIf(r -> r.expiresAt() < now);
         shares.values().removeIf(r -> r.expiresAt() < now);
+        transfers.values().removeIf(r -> r.expiresAt() < now);
         tickCount++;
 
         for (Pet p : new ArrayList<>(pets.values())) {
@@ -910,8 +1285,10 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             }
 
             // Task progress on the action bar.
-            if (p.task != null && tickCount % 20 == 0) {
-                pet.sendActionBar(MM.deserialize("<gold>Task: " + p.task.title() + " <white>" + p.task.progress + "/" + p.task.amount));
+            if (!p.tasks.isEmpty() && tickCount % 20 == 0) {
+                Task shown = p.tasks.get((int) ((tickCount / 20) % p.tasks.size()));
+                pet.sendActionBar(MM.deserialize("<gold>Task: " + shown.title() + " <white>" + shown.progress + "/" + shown.amount
+                        + (p.tasks.size() > 1 ? " <gray>(+" + (p.tasks.size() - 1) + " more)" : "")));
             }
 
             // Border: bring them back inside.
@@ -1111,7 +1488,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
     private void openControl(Player master, Pet p) {
         Player pet = Bukkit.getPlayer(p.petId);
         if (pet == null) return;
-        master.openInventory(PetMenu.control(master, pet, p).getInventory());
+        master.openInventory(PetMenu.control(master, pet, p, new ArrayList<>(kennels.getOrDefault(master.getUniqueId(), Map.of()).keySet())).getInventory());
     }
 
     // ---------------------------------------------------------------- events
@@ -1254,6 +1631,9 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent e) {
+        if (e.getPlayer().getOpenInventory().getTopInventory().getHolder() instanceof GiftBox gb && !gb.saved) {
+            saveGiftBox(gb, e.getPlayer());
+        }
         UUID id = e.getPlayer().getUniqueId();
         requests.remove(id);
         // They stay owned: the leash is taken apart now and put back when both are online again.
@@ -1379,6 +1759,29 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 }
             }
         }
+        kennels.clear();
+        ConfigurationSection ken = cfg.getConfigurationSection("kennels");
+        if (ken != null) {
+            for (String owner : ken.getKeys(false)) {
+                try {
+                    UUID oid = UUID.fromString(owner);
+                    ConfigurationSection mine = ken.getConfigurationSection(owner);
+                    if (mine == null) continue;
+                    Map<String, Location> map = new LinkedHashMap<>();
+                    for (String name : mine.getKeys(false)) {
+                        ConfigurationSection k = mine.getConfigurationSection(name);
+                        org.bukkit.World w = k == null ? null : Bukkit.getWorld(UUID.fromString(k.getString("world", "")));
+                        if (w != null) {
+                            map.put(name, new Location(w, k.getDouble("x"), k.getDouble("y"), k.getDouble("z"),
+                                    (float) k.getDouble("yaw"), 0f));
+                        }
+                    }
+                    kennels.put(oid, map);
+                } catch (IllegalArgumentException ex) {
+                    getLogger().warning("Skipping bad kennels in pets.yml: " + owner);
+                }
+            }
+        }
         ConfigurationSection sec = cfg.getConfigurationSection("bonds");
         if (sec == null) return;
         for (String key : sec.getKeys(false)) {
@@ -1402,6 +1805,18 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         for (Bond b : dormant.values()) writeBond(cfg, b);
         for (Map.Entry<UUID, Pet> en : defaults.entrySet()) {
             en.getValue().save(cfg.createSection("defaults." + en.getKey()));
+        }
+        for (Map.Entry<UUID, Map<String, Location>> en : kennels.entrySet()) {
+            for (Map.Entry<String, Location> k : en.getValue().entrySet()) {
+                Location l = k.getValue();
+                if (l.getWorld() == null) continue;
+                String base = "kennels." + en.getKey() + "." + k.getKey() + ".";
+                cfg.set(base + "world", l.getWorld().getUID().toString());
+                cfg.set(base + "x", l.getX());
+                cfg.set(base + "y", l.getY());
+                cfg.set(base + "z", l.getZ());
+                cfg.set(base + "yaw", (double) l.getYaw());
+            }
         }
         try {
             getDataFolder().mkdirs();
@@ -1459,8 +1874,13 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             if (!b.petName().equalsIgnoreCase(name)) continue;
             if (ownerOnly != null && !b.masterId().equals(ownerOnly)) continue;
             dormant.remove(b.petId());
-            saveData();
             Player pet = Bukkit.getPlayer(b.petId());
+            if (pet != null) {
+                for (Object o : b.state().getList("gifts", List.of())) {
+                    if (o instanceof ItemStack it) pet.getInventory().addItem(it).values().forEach(left -> pet.getWorld().dropItemNaturally(pet.getLocation(), left));
+                }
+            }
+            saveData();
             if (pet != null) send(pet, "<green>You're free.");
             return 2;
         }
@@ -1626,7 +2046,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
     @EventHandler
     public void onDrag(InventoryDragEvent e) {
         Object holder = e.getView().getTopInventory().getHolder();
-        if (holder instanceof PetMenu || holder instanceof PetInvView || holder instanceof SettingsMenu) e.setCancelled(true);
+        if (holder instanceof PetMenu || holder instanceof PetInvView || holder instanceof SettingsMenu || holder instanceof AdminMenu) e.setCancelled(true);
     }
 
     @EventHandler
@@ -1659,7 +2079,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         boolean locked = (p.freeWill || p.cage != null) && (slot == PetMenu.SLOT_WALK || slot == PetMenu.SLOT_SIT
                 || slot == PetMenu.SLOT_TELEPORT || slot == PetMenu.SLOT_FACE
                 || slot == PetMenu.SLOT_COME || slot == PetMenu.SLOT_CARRY
-                || slot == PetMenu.SLOT_STAY || slot == PetMenu.SLOT_HEEL);
+                || slot == PetMenu.SLOT_STAY || slot == PetMenu.SLOT_HEEL || slot == PetMenu.SLOT_GOHOME);
         if (locked) {
             send(master, p.cage != null ? "<gray>Open the cage first." : "<gray>Turn off free will first.");
             return;
@@ -1768,13 +2188,31 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 if (!p.blind) pet.removePotionEffect(org.bukkit.potion.PotionEffectType.BLINDNESS);
                 openControl(master, p);
             }
+            case PetMenu.SLOT_HOME -> {
+                if (e.getClick().isRightClick()) p.home = null;
+                else p.home = master.getLocation().clone();
+                openControl(master, p);
+            }
+            case PetMenu.SLOT_GOHOME -> {
+                if (p.home == null) {
+                    send(master, "<red>Set a home bed first.");
+                } else {
+                    p.sitting = false;
+                    p.comeUntil = 0;
+                    pet.teleport(p.home);
+                }
+            }
+            case PetMenu.SLOT_GIFT -> {
+                openGift(master, p);
+                return;
+            }
             case PetMenu.SLOT_ROPE -> {
                 p.ropeStyle = (p.ropeStyle + 1) % Pet.ROPE_NAMES.length;
                 if (p.leashed) relink(p);
                 openControl(master, p);
             }
             case PetMenu.SLOT_TASK -> {
-                p.task = null;
+                p.tasks.clear();
                 openControl(master, p);
             }
             case PetMenu.SLOT_REGION -> {

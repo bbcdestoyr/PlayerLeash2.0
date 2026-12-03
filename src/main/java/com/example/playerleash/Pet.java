@@ -7,6 +7,7 @@ import org.bukkit.entity.LeashHitch;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.inventory.ItemStack;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -16,7 +17,7 @@ import java.util.UUID;
 
 /** State for one owned player. */
 final class Pet {
-    final UUID masterId;
+    UUID masterId;
     final UUID petId;
 
     /** Invisible entity that carries the rope. Null while the pet walks free. */
@@ -117,7 +118,37 @@ final class Pet {
     Region region;
 
     /** The job the owner gave the pet, or null. */
-    Task task;
+    final List<Task> tasks = new ArrayList<>();
+    static final int MAX_TASKS = 5;
+
+    /** Experience from finished tasks. */
+    int xp;
+    static final String[] LEVEL_TITLES = {"Rookie", "Trainee", "Helper", "Loyal", "Trusted", "Elite"};
+
+    static int levelFor(int xp) {
+        return 1 + (int) Math.floor(Math.sqrt(xp / 20.0));
+    }
+
+    static int xpFor(int level) {
+        return (level - 1) * (level - 1) * 20;
+    }
+
+    int level() {
+        return levelFor(xp);
+    }
+
+    String levelTitle() {
+        return LEVEL_TITLES[Math.min(level(), LEVEL_TITLES.length) - 1];
+    }
+
+    /** Where the pet respawns, or null. */
+    Location home;
+
+    /** Presents waiting for the pet. */
+    final List<ItemStack> gifts = new ArrayList<>();
+    UUID giftViewer;
+
+    long lastCall;
 
     /** Rope look: 0 = the normal lead, others are drawn with particles. */
     int ropeStyle;
@@ -169,7 +200,20 @@ final class Pet {
         c.set("co-owners", co);
         c.set("region-on", regionOn);
         if (region != null) region.save(c.createSection("region"));
-        if (task != null && !task.done()) task.save(c.createSection("task"));
+        for (int i = 0; i < tasks.size(); i++) {
+            if (!tasks.get(i).done()) tasks.get(i).save(c.createSection("tasks." + i));
+        }
+        c.set("xp", xp);
+        if (home != null && home.getWorld() != null) {
+            c.set("home-world", home.getWorld().getUID().toString());
+            c.set("home-x", home.getX());
+            c.set("home-y", home.getY());
+            c.set("home-z", home.getZ());
+            c.set("home-yaw", (double) home.getYaw());
+        } else {
+            c.set("home-world", "");
+        }
+        c.set("gifts", new ArrayList<>(gifts));
     }
 
     void load(ConfigurationSection c) {
@@ -210,7 +254,30 @@ final class Pet {
         }
         region = Region.load(c.getConfigurationSection("region"));
         regionOn = c.getBoolean("region-on", false) && region != null;
-        task = Task.load(c.getConfigurationSection("task"));
+        tasks.clear();
+        ConfigurationSection ts = c.getConfigurationSection("tasks");
+        if (ts != null) {
+            for (String k : ts.getKeys(false)) {
+                Task t = Task.load(ts.getConfigurationSection(k));
+                if (t != null && tasks.size() < MAX_TASKS) tasks.add(t);
+            }
+        }
+        xp = Math.max(0, c.getInt("xp", 0));
+        home = null;
+        String hw = c.getString("home-world", "");
+        if (!hw.isEmpty()) {
+            try {
+                org.bukkit.World w = Bukkit.getWorld(UUID.fromString(hw));
+                if (w != null) {
+                    home = new Location(w, c.getDouble("home-x"), c.getDouble("home-y"), c.getDouble("home-z"),
+                            (float) c.getDouble("home-yaw"), 0f);
+                }
+            } catch (IllegalArgumentException ignored) { }
+        }
+        gifts.clear();
+        for (Object o : c.getList("gifts", List.of())) {
+            if (o instanceof ItemStack it && !it.getType().isAir()) gifts.add(it);
+        }
     }
 
     Pet(UUID masterId, UUID petId) {

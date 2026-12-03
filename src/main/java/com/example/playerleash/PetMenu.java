@@ -47,6 +47,11 @@ final class PetMenu implements InventoryHolder {
     static final int SLOT_TASK = 41;
     static final int SLOT_ROPE = 42;
     static final int SLOT_COOWNERS = 43;
+    static final int SLOT_LEVEL = 46;
+    static final int SLOT_HOME = 47;
+    static final int SLOT_GOHOME = 48;
+    static final int SLOT_KENNEL = 49;
+    static final int SLOT_GIFT = 50;
     static final int SLOT_RELEASE = 40;
 
     final Kind kind;
@@ -82,9 +87,9 @@ final class PetMenu implements InventoryHolder {
         return menu;
     }
 
-    static PetMenu control(Player master, Player pet, Pet data) {
+    static PetMenu control(Player master, Player pet, Pet data, List<String> kennels) {
         PetMenu menu = new PetMenu(Kind.CONTROL, master.getUniqueId(), pet.getUniqueId());
-        menu.inventory = Bukkit.createInventory(menu, 45, Component.text("Pet: " + pet.getName()));
+        menu.inventory = Bukkit.createInventory(menu, 54, Component.text("Pet: " + pet.getName()));
         Inventory inv = menu.inventory;
 
         if (data.freeWill || data.cage != null) {
@@ -195,6 +200,28 @@ final class PetMenu implements InventoryHolder {
         inv.setItem(SLOT_INVENTORY, item(Material.CHEST, "View inventory", NamedTextColor.AQUA,
                 "See what they are carrying.", "View only: you can't take or add items."));
 
+        int lvl = data.level();
+        inv.setItem(SLOT_LEVEL, item(Material.EXPERIENCE_BOTTLE, "Level " + lvl + " (" + data.levelTitle() + ")", NamedTextColor.GREEN,
+                "XP: " + data.xp + " / " + Pet.xpFor(lvl + 1), "Finished tasks give XP."));
+        if (data.home != null) {
+            inv.setItem(SLOT_HOME, item(Material.WHITE_BED, "Home bed: set", NamedTextColor.GREEN,
+                    "They respawn there.", "Click to move it to where you stand.", "Right-click to clear."));
+        } else {
+            inv.setItem(SLOT_HOME, item(Material.WHITE_BED, "Home bed: not set", NamedTextColor.GRAY,
+                    "Click to set it where you stand.", "They respawn there."));
+        }
+        if (busy || data.home == null) {
+            inv.setItem(SLOT_GOHOME, item(Material.GRAY_DYE, "Go home", NamedTextColor.DARK_GRAY,
+                    data.home == null ? "Set a home bed first." : "Locked while caged or free will is on."));
+        } else {
+            inv.setItem(SLOT_GOHOME, item(Material.LODESTONE, "Go home", NamedTextColor.GREEN, "Sends them to their home bed."));
+        }
+        inv.setItem(SLOT_KENNEL, item(Material.BARREL, "Kennels: " + (kennels.isEmpty() ? "none" : String.join(", ", kennels)),
+                NamedTextColor.YELLOW, "Save a spot: /pets kennel set <name>",
+                "Send them: /pets kennel send " + pet.getName() + " <name> [cage]"));
+        inv.setItem(SLOT_GIFT, item(Material.ENDER_CHEST, "Gift box (" + data.gifts.size() + " stacks)", NamedTextColor.LIGHT_PURPLE,
+                "Put presents in for them to collect.", "They open it with /gifts."));
+
         boolean primary = master.getUniqueId().equals(data.masterId);
         if (data.regionOn && data.region != null) {
             inv.setItem(SLOT_REGION, item(Material.FILLED_MAP, "Region lock: ON (" + data.region.describe() + ")", NamedTextColor.GREEN,
@@ -204,12 +231,15 @@ final class PetMenu implements InventoryHolder {
                     "Uses the border you marked with the stick.", "Get the stick with /pets region wand.",
                     "Left-click one corner, right-click the other.", "Click here to lock them in."));
         }
-        if (data.task != null) {
-            inv.setItem(SLOT_TASK, item(Material.WRITABLE_BOOK, "Task: " + data.task.title(), NamedTextColor.GOLD,
-                    "Progress: " + data.task.progress + "/" + data.task.amount, "Click to cancel the task."));
+        if (!data.tasks.isEmpty()) {
+            List<String> lines = new ArrayList<>();
+            for (Task t : data.tasks) lines.add(t.title() + ": " + t.progress + "/" + t.amount);
+            lines.add("Click to cancel all tasks.");
+            inv.setItem(SLOT_TASK, item(Material.WRITABLE_BOOK, "Tasks (" + data.tasks.size() + ")", NamedTextColor.GOLD,
+                    lines.toArray(new String[0])));
         } else {
-            inv.setItem(SLOT_TASK, item(Material.WRITABLE_BOOK, "Task: none", NamedTextColor.GRAY,
-                    "Give one with:", "/pets task " + pet.getName() + " fetch 10 cobblestone", "(or: mine 10 stone)"));
+            inv.setItem(SLOT_TASK, item(Material.WRITABLE_BOOK, "Tasks: none", NamedTextColor.GRAY,
+                    "Give one with:", "/pets task " + pet.getName() + " fetch 10 cobblestone", "(or: mine 10 stone, up to 5 at once)"));
         }
         inv.setItem(SLOT_ROPE, item(Material.STRING, "Rope: " + Pet.ROPE_NAMES[data.ropeStyle], NamedTextColor.YELLOW,
                 "Click to change the leash look."));
