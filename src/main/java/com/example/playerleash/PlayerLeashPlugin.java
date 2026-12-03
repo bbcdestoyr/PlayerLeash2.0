@@ -113,6 +113,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         slowKey = new NamespacedKey(this, "slowed");
         wandKey = new NamespacedKey(this, "wand");
         loadSettings();
+        loadLang();
         loadData();
         if (getConfig().getBoolean("backup-on-start", true) && dataFile.exists()) backupNow(false);
         getServer().getPluginManager().registerEvents(this, this);
@@ -148,6 +149,34 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
     }
 
     /** All messages go only to the people involved, never to the whole server. */
+    private org.bukkit.configuration.file.YamlConfiguration langCfg = new YamlConfiguration();
+    private org.bukkit.configuration.file.YamlConfiguration langDefaults = new YamlConfiguration();
+
+    /** Loads plugins/PlayerLeash/lang.yml (written on first start) with the built-in wording as the fallback. */
+    private void loadLang() {
+        File f = new File(getDataFolder(), "lang.yml");
+        if (!f.exists()) saveResource("lang.yml", false);
+        langCfg = YamlConfiguration.loadConfiguration(f);
+        java.io.InputStream in = getResource("lang.yml");
+        langDefaults = in == null ? new YamlConfiguration()
+                : YamlConfiguration.loadConfiguration(new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private String lang(String key, Object... args) {
+        String t = langCfg.getString(key);
+        if (t == null) t = langDefaults.getString(key, key);
+        for (int i = 0; i < args.length; i++) t = t.replace("{" + i + "}", String.valueOf(args[i]));
+        return t;
+    }
+
+    private void say(Player p, String key, Object... args) {
+        p.sendMessage(MM.deserialize(lang(key, args)));
+    }
+
+    private void sayAll(Pet p, String key, Object... args) {
+        notifyControllers(p, lang(key, args));
+    }
+
     private void send(Player p, String mini) {
         p.sendMessage(MM.deserialize(mini));
     }
@@ -174,6 +203,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         if (name.equals("playerleash")) {
             if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
                 loadSettings();
+                loadLang();
                 sender.sendMessage(Component.text("PlayerLeash reloaded."));
             } else if (args.length == 1 && args[0].equalsIgnoreCase("backup")) {
                 String made = backupNow(true);
@@ -225,15 +255,15 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             case "pc" -> handlePetChat(player, args);
             case "gifts" -> {
                 Pet mine = pets.get(player.getUniqueId());
-                if (mine == null) send(player, "<gray>You aren't anyone's pet.");
+                if (mine == null) say(player, "you-aren-t-anyone-s-pet");
                 else openGift(player, mine);
             }
             case "petremote" -> {
                 if (controlled(player.getUniqueId()).isEmpty()) {
-                    send(player, "<red>You have no pets.");
+                    say(player, "you-have-no-pets");
                 } else {
                     giveRemote(player);
-                    send(player, "<green>Here is your Pet Controller.");
+                    say(player, "here-is-your-pet-controller");
                 }
             }
             default -> { return false; }
@@ -272,17 +302,17 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 Pet found = args.length == 2 ? findControlled(player, args[1]) : null;
                 Player pet = found == null ? null : Bukkit.getPlayer(found.petId);
                 if (found == null || pet == null) {
-                    send(player, "<red>That pet isn't online.");
+                    say(player, "that-pet-isn-t-online");
                     return;
                 }
                 if (denied(found, player, CoPerm.MOVE)) return;
                 if (found.cage != null) {
-                    send(player, "<red>" + pet.getName() + " is in a cage. Open it first.");
+                    say(player, "is-in-a-cage-open-it", pet.getName());
                     return;
                 }
                 if (sub.equals("bring")) {
                     if (found.carried) {
-                        send(player, "<gray>You're already carrying " + pet.getName() + ".");
+                        say(player, "you-re-already-carrying", pet.getName());
                         return;
                     }
                     found.sitting = false;
@@ -290,7 +320,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                     pet.teleport(player.getLocation());
                 } else {
                     if (player.isInsideVehicle() || !player.getPassengers().isEmpty()) {
-                        send(player, "<red>You can't teleport while riding or carrying someone.");
+                        say(player, "you-can-t-teleport-while-riding");
                         return;
                     }
                     player.teleport(pet.getLocation());
@@ -301,18 +331,18 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             case "region" -> {
                 if (args.length == 2 && args[1].equalsIgnoreCase("wand")) {
                     giveWand(player);
-                    send(player, "<green>Left-click one corner and right-click the opposite corner with the stick. Then press Region lock in a pet's menu.");
+                    say(player, "left-click-one-corner-and-right");
                 } else if (args.length == 2 && args[1].equalsIgnoreCase("clear")) {
                     selections.remove(me);
-                    send(player, "<green>Your marked border is cleared.");
+                    say(player, "your-marked-border-is-cleared");
                 } else {
-                    send(player, "<yellow>Usage: /pets region wand | /pets region clear");
+                    say(player, "usage-pets-region-wand-pets-region");
                 }
             }
             case "task" -> {
                 Pet found = args.length >= 3 ? findControlled(player, args[1]) : null;
                 if (found == null) {
-                    send(player, "<yellow>Usage: /pets task <pet> fetch|mine <amount> <item>  or  /pets task <pet> clear [number]");
+                    say(player, "usage-pets-task-fetch-mine-or");
                     return;
                 }
                 if (denied(found, player, CoPerm.ITEMS)) return;
@@ -323,42 +353,42 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                             if (idx < 0 || idx >= found.tasks.size()) throw new NumberFormatException();
                             found.tasks.remove(idx);
                         } catch (NumberFormatException ex) {
-                            send(player, "<red>There is no task with that number.");
+                            say(player, "there-is-no-task-with-that");
                             return;
                         }
                     } else {
                         found.tasks.clear();
                     }
-                    send(player, "<green>Done.");
+                    say(player, "done");
                     saveData();
                     return;
                 }
                 boolean mine = args[2].equalsIgnoreCase("mine");
                 if (args.length != 5 || (!mine && !args[2].equalsIgnoreCase("fetch"))) {
-                    send(player, "<yellow>Usage: /pets task <pet> fetch|mine <amount> <item>");
+                    say(player, "usage-pets-task-fetch-mine");
                     return;
                 }
                 if (found.tasks.size() >= Pet.MAX_TASKS) {
-                    send(player, "<red>They already have " + Pet.MAX_TASKS + " tasks.");
+                    say(player, "they-already-have-tasks", Pet.MAX_TASKS);
                     return;
                 }
                 int amount;
                 try {
                     amount = Integer.parseInt(args[3]);
                 } catch (NumberFormatException ex) {
-                    send(player, "<red>The amount has to be a number.");
+                    say(player, "the-amount-has-to-be-a");
                     return;
                 }
                 Material m = Material.matchMaterial(args[4]);
                 if (amount < 1 || amount > 2304 || m == null || (mine ? !m.isBlock() : !m.isItem())) {
-                    send(player, "<red>I don't know that " + (mine ? "block" : "item") + ", or the amount is not 1 to 2304.");
+                    say(player, "i-don-t-know-that-or", (mine ? "block" : "item"));
                     return;
                 }
                 Task t = new Task(mine, m, amount, 0);
                 found.tasks.add(t);
                 Player pet = Bukkit.getPlayer(found.petId);
-                send(player, "<green>Task given: " + t.title() + ".");
-                if (pet != null) send(pet, "<gold>New task: " + t.title() + ".");
+                say(player, "task-given", t.title());
+                if (pet != null) say(pet, "new-task", t.title());
                 log(player.getName() + " -> " + nameOf(found.petId) + ": task " + t.title());
                 saveData();
             }
@@ -366,29 +396,29 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 Pet found = args.length == 3 ? findControlled(player, args[1]) : null;
                 Player pet = found == null ? null : Bukkit.getPlayer(found.petId);
                 if (found == null || pet == null) {
-                    send(player, "<yellow>Usage: /pets home <pet> set|clear|go");
+                    say(player, "usage-pets-home-set-clear-go");
                     return;
                 }
                 if (denied(found, player, CoPerm.MOVE)) return;
                 switch (args[2].toLowerCase()) {
                     case "set" -> {
                         found.home = player.getLocation().clone();
-                        send(player, "<green>" + pet.getName() + "'s home bed is where you stand.");
+                        say(player, "s-home-bed-is-where-you", pet.getName());
                     }
                     case "clear" -> {
                         found.home = null;
-                        send(player, "<green>Home bed cleared.");
+                        say(player, "home-bed-cleared");
                     }
                     case "go" -> {
-                        if (found.home == null) send(player, "<red>No home bed is set.");
-                        else if (found.cage != null) send(player, "<red>They are in a cage.");
+                        if (found.home == null) say(player, "no-home-bed-is-set");
+                        else if (found.cage != null) say(player, "they-are-in-a-cage");
                         else {
                             found.sitting = false;
                             found.comeUntil = 0;
                             pet.teleport(found.home);
                         }
                     }
-                    default -> send(player, "<yellow>Usage: /pets home <pet> set|clear|go");
+                    default -> say(player, "usage-pets-home-set-clear-go");
                 }
                 log(player.getName() + " -> " + pet.getName() + ": home " + args[2]);
                 saveData();
@@ -399,21 +429,21 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 switch (what) {
                     case "set" -> {
                         if (args.length != 3 || !args[2].matches("[A-Za-z0-9_-]{1,16}")) {
-                            send(player, "<yellow>Usage: /pets kennel set <name>  (letters, numbers, - and _, up to 16)");
+                            say(player, "usage-pets-kennel-set-letters-numbers");
                         } else if (mine.size() >= 10 && !mine.containsKey(args[2])) {
-                            send(player, "<red>You can have 10 kennels at most.");
+                            say(player, "you-can-have-10-kennels-at");
                         } else {
                             mine.put(args[2], player.getLocation().clone());
-                            send(player, "<green>Kennel " + args[2] + " saved here.");
+                            say(player, "kennel-saved-here", args[2]);
                             saveData();
                         }
                     }
                     case "remove" -> {
                         if (args.length == 3 && mine.remove(args[2]) != null) {
-                            send(player, "<green>Kennel removed.");
+                            say(player, "kennel-removed");
                             saveData();
                         } else {
-                            send(player, "<red>No kennel with that name.");
+                            say(player, "no-kennel-with-that-name");
                         }
                     }
                     case "send" -> {
@@ -421,12 +451,12 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                         Location spot = args.length >= 4 ? mine.get(args[3]) : null;
                         Player pet = found == null ? null : Bukkit.getPlayer(found.petId);
                         if (found == null || pet == null || spot == null) {
-                            send(player, "<yellow>Usage: /pets kennel send <pet> <name> [cage]");
+                            say(player, "usage-pets-kennel-send-cage");
                             return;
                         }
                         if (denied(found, player, CoPerm.MOVE)) return;
                         if (found.cage != null || found.carried) {
-                            send(player, "<red>They are caged or being carried.");
+                            say(player, "they-are-caged-or-being-carried");
                             return;
                         }
                         found.sitting = false;
@@ -437,10 +467,10 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                         saveData();
                     }
                     default -> {
-                        if (mine.isEmpty()) send(player, "<gray>No kennels yet. Stand somewhere and use /pets kennel set <name>.");
+                        if (mine.isEmpty()) say(player, "no-kennels-yet-stand-somewhere-and");
                         for (Map.Entry<String, Location> k : mine.entrySet()) {
                             Location l = k.getValue();
-                            send(player, "<white>" + k.getKey() + " <gray>(" + l.getBlockX() + ", " + l.getBlockY() + ", " + l.getBlockZ() + ")");
+                            say(player, "message", k.getKey(), l.getBlockX(), l.getBlockY(), l.getBlockZ());
                         }
                     }
                 }
@@ -448,7 +478,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             case "gift" -> {
                 Pet found = args.length == 2 ? findControlled(player, args[1]) : null;
                 if (found == null) {
-                    send(player, "<yellow>Usage: /pets gift <pet>");
+                    say(player, "usage-pets-gift");
                     return;
                 }
                 if (denied(found, player, CoPerm.ITEMS)) return;
@@ -457,42 +487,40 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             case "transfer" -> {
                 Pet found = args.length == 3 ? findControlled(player, args[1]) : null;
                 if (found == null || !found.masterId.equals(me)) {
-                    send(player, "<yellow>Usage: /pets transfer <your pet> <player>  (only the main owner can hand over)");
+                    say(player, "usage-pets-transfer-only-the-main");
                     return;
                 }
                 Player target = Bukkit.getPlayerExact(args[2]);
                 if (target == null || target.equals(player) || target.getUniqueId().equals(found.petId)
                         || pets.containsKey(target.getUniqueId())) {
-                    send(player, "<red>That player can't take over.");
+                    say(player, "that-player-can-t-take-over");
                     return;
                 }
                 if (maxPets > 0 && ownedCount(target.getUniqueId()) >= maxPets) {
-                    send(player, "<red>" + target.getName() + " has too many pets already.");
+                    say(player, "has-too-many-pets-already", target.getName());
                     return;
                 }
                 transfers.put(target.getUniqueId(), new TransferReq(me, found.petId, System.currentTimeMillis() + timeoutSeconds * 1000L));
-                send(player, "<green>Asked " + target.getName() + " to take over " + nameOf(found.petId) + ".");
-                send(target, "<gold>" + player.getName() + " wants to hand " + nameOf(found.petId) + " over to you. Stand near them, then: "
-                        + "<click:run_command:'/pets taccept " + player.getName() + "'><hover:show_text:'Accept'><green>[Accept]</green></hover></click> "
-                        + "<click:run_command:'/pets tdecline " + player.getName() + "'><hover:show_text:'Decline'><red>[Decline]</red></hover></click>");
+                say(player, "asked-to-take-over", target.getName(), nameOf(found.petId));
+                say(target, "wants-to-hand-over-to-you", player.getName(), nameOf(found.petId), player.getName(), player.getName());
             }
             case "taccept", "tdecline" -> {
                 TransferReq req = transfers.get(me);
                 Player from = args.length == 2 ? Bukkit.getPlayerExact(args[1]) : null;
                 if (req == null || from == null || !req.fromId().equals(from.getUniqueId())) {
-                    send(player, "<red>You have no hand-over request from that player.");
+                    say(player, "you-have-no-hand-over-request");
                     return;
                 }
                 Pet p = pets.get(req.petId());
                 Player pet = p == null ? null : Bukkit.getPlayer(p.petId);
                 if (sub.equals("tdecline") || p == null || pet == null || !p.masterId.equals(from.getUniqueId())) {
                     transfers.remove(me);
-                    send(player, "<gray>Declined.");
-                    send(from, "<gray>" + player.getName() + " declined.");
+                    say(player, "declined");
+                    say(from, "declined-2", player.getName());
                     return;
                 }
                 if (!pet.getWorld().equals(player.getWorld()) || pet.getLocation().distance(player.getLocation()) > 10) {
-                    send(player, "<red>Stand within 10 blocks of " + pet.getName() + " first, then accept again.");
+                    say(player, "stand-within-10-blocks-of-first", pet.getName());
                     return;
                 }
                 transfers.remove(me);
@@ -511,9 +539,9 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 if (p.leashed) relink(p);
                 giveRemote(player);
                 if (controlled(from.getUniqueId()).isEmpty()) removeRemotes(from);
-                send(player, "<green>" + pet.getName() + " is now yours.");
-                send(from, "<green>" + pet.getName() + " now belongs to " + player.getName() + ".");
-                send(pet, "<yellow>You now belong to " + player.getName() + ".");
+                say(player, "is-now-yours", pet.getName());
+                say(from, "now-belongs-to", pet.getName(), player.getName());
+                say(pet, "you-now-belong-to", player.getName());
                 log("TRANSFER " + from.getName() + " -> " + player.getName() + " for " + pet.getName());
                 saveData();
             }
@@ -522,14 +550,14 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 UUID who = null;
                 if (found != null) for (UUID u : found.coOwners) if (nameOf(u).equalsIgnoreCase(args[2])) who = u;
                 if (found == null || !found.masterId.equals(me) || who == null) {
-                    send(player, "<yellow>Usage: /pets perm <pet> <co-owner> [move|cage|cuffs|locks|looks|items] [on|off]");
+                    say(player, "usage-pets-perm-move-cage-cuffs");
                     return;
                 }
                 java.util.EnumSet<CoPerm> set = found.coPerms.computeIfAbsent(who, k -> java.util.EnumSet.allOf(CoPerm.class));
                 if (args.length == 5) {
                     CoPerm cp = CoPerm.of(args[3]);
                     if (cp == null || !(args[4].equalsIgnoreCase("on") || args[4].equalsIgnoreCase("off"))) {
-                        send(player, "<red>Use one of: move, cage, cuffs, locks, looks, items, then on or off.");
+                        say(player, "use-one-of-move-cage-cuffs");
                         return;
                     }
                     if (args[4].equalsIgnoreCase("on")) set.add(cp); else set.remove(cp);
@@ -538,15 +566,15 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                     saveData();
                 }
                 java.util.EnumSet<CoPerm> now = found.coPerms.getOrDefault(who, java.util.EnumSet.allOf(CoPerm.class));
-                send(player, "<gold>" + nameOf(who) + " on " + nameOf(found.petId) + ":");
+                say(player, "on", nameOf(who), nameOf(found.petId));
                 for (CoPerm cp : CoPerm.values()) {
-                    send(player, (now.contains(cp) ? "<green>  yes " : "<red>  no  ") + "<white>" + cp.key() + " <gray>(" + cp.help + ")");
+                    say(player, "message-2", (now.contains(cp) ? "<green>  yes " : "<red>  no  "), cp.key(), cp.help);
                 }
             }
             case "find" -> {
                 Pet found = args.length == 2 ? findControlled(player, args[1]) : null;
                 if (found == null) {
-                    send(player, "<yellow>Usage: /pets find <pet>");
+                    say(player, "usage-pets-find");
                     return;
                 }
                 ping(player, found);
@@ -560,73 +588,70 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                         try {
                             minutes = Math.max(1, Math.min(1440, Integer.parseInt(args[3])));
                         } catch (NumberFormatException ex) {
-                            send(player, "<red>The minutes have to be a number (1 to 1440).");
+                            say(player, "the-minutes-have-to-be-a");
                             return;
                         }
                     }
                 }
                 if (args.length != (sub.equals("guest") ? 3 : 3) && !(sub.equals("guest") && args.length == 4)) found = null;
                 if (found == null || !found.masterId.equals(me)) {
-                    send(player, "<yellow>Usage: /pets share <your pet> <player>  (only the main owner can share)");
+                    say(player, "usage-pets-share-only-the-main");
                     return;
                 }
                 Player target = Bukkit.getPlayerExact(args[2]);
                 if (target == null || target.equals(player) || target.getUniqueId().equals(found.petId)
                         || found.coOwners.contains(target.getUniqueId())) {
-                    send(player, "<red>That player can't be added.");
+                    say(player, "that-player-can-t-be-added");
                     return;
                 }
                 shares.put(target.getUniqueId(), new ShareReq(me, found.petId, System.currentTimeMillis() + timeoutSeconds * 1000L, minutes));
-                send(player, "<green>Asked " + target.getName() + " to share " + nameOf(found.petId) + ".");
-                send(target, "<gold>" + player.getName() + " wants to share control of " + nameOf(found.petId) + " with you"
-                        + (minutes > 0 ? " for " + minutes + " minutes. " : ". ")
-                        + "<click:run_command:'/pets accept " + player.getName() + "'><hover:show_text:'Accept'><green>[Accept]</green></hover></click> "
-                        + "<click:run_command:'/pets decline " + player.getName() + "'><hover:show_text:'Decline'><red>[Decline]</red></hover></click>");
+                say(player, "asked-to-share", target.getName(), nameOf(found.petId));
+                say(target, "wants-to-share-control-of-with", player.getName(), nameOf(found.petId), (minutes > 0 ? " for " + minutes + " minutes. " : ". "), player.getName(), player.getName());
             }
             case "accept", "decline" -> {
                 ShareReq req = shares.get(me);
                 Player owner = args.length == 2 ? Bukkit.getPlayerExact(args[1]) : null;
                 if (req == null || owner == null || !req.masterId().equals(owner.getUniqueId())) {
-                    send(player, "<red>You have no request from that player.");
+                    say(player, "you-have-no-request-from-that");
                     return;
                 }
                 shares.remove(me);
                 Pet p = pets.get(req.petId());
                 if (sub.equals("decline") || p == null) {
-                    send(player, "<gray>Declined.");
-                    send(owner, "<gray>" + player.getName() + " declined.");
+                    say(player, "declined");
+                    say(owner, "declined-2", player.getName());
                     return;
                 }
                 p.coOwners.add(me);
                 if (req.minutes() > 0) p.guestUntil.put(me, System.currentTimeMillis() + req.minutes() * 60000L);
                 else p.guestUntil.remove(me);
                 giveRemote(player);
-                send(player, "<green>You can now control " + nameOf(p.petId) + " with the Pet Controller. Only " + owner.getName() + " can disown them.");
-                send(owner, "<green>" + player.getName() + " now shares control of " + nameOf(p.petId) + ".");
+                say(player, "you-can-now-control-with-the", nameOf(p.petId), owner.getName());
+                say(owner, "now-shares-control-of", player.getName(), nameOf(p.petId));
                 Player pet = Bukkit.getPlayer(p.petId);
-                if (pet != null) send(pet, "<yellow>" + player.getName() + " can now control you too.");
+                if (pet != null) say(pet, "can-now-control-you-too", player.getName());
                 log("SHARE " + owner.getName() + " -> " + player.getName() + " for " + nameOf(p.petId));
                 saveData();
             }
             case "unshare" -> {
                 Pet found = args.length == 3 ? findControlled(player, args[1]) : null;
                 if (found == null || !found.masterId.equals(me)) {
-                    send(player, "<yellow>Usage: /pets unshare <your pet> <player>");
+                    say(player, "usage-pets-unshare");
                     return;
                 }
                 UUID removed = null;
                 for (UUID u : found.coOwners) if (nameOf(u).equalsIgnoreCase(args[2])) removed = u;
                 if (removed == null) {
-                    send(player, "<red>That player isn't a co-owner.");
+                    say(player, "that-player-isn-t-a-co");
                     return;
                 }
                 found.coOwners.remove(removed);
                 found.coPerms.remove(removed);
                 found.guestUntil.remove(removed);
-                send(player, "<green>" + nameOf(removed) + " no longer shares " + nameOf(found.petId) + ".");
+                say(player, "no-longer-shares", nameOf(removed), nameOf(found.petId));
                 Player gone = Bukkit.getPlayer(removed);
                 if (gone != null) {
-                    send(gone, "<gray>You no longer share control of " + nameOf(found.petId) + ".");
+                    say(gone, "you-no-longer-share-control-of", nameOf(found.petId));
                     if (controlled(removed).isEmpty()) removeRemotes(gone);
                 }
                 log("UNSHARE " + player.getName() + " -> " + nameOf(removed) + " for " + nameOf(found.petId));
@@ -636,19 +661,17 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 List<Pet> online = controlled(me);
                 List<Bond> offline = dormantOf(me);
                 if (online.isEmpty() && offline.isEmpty()) {
-                    send(player, "<gray>You have no pets.");
+                    say(player, "you-have-no-pets-2");
                     return;
                 }
-                send(player, "<gold>Your pets:");
+                say(player, "your-pets");
                 for (Pet p : online) {
                     String n = nameOf(p.petId);
                     String tag = p.masterId.equals(me) ? "" : " <dark_aqua>(shared)";
-                    send(player, "<white>" + n + tag + " <gold>Lv" + p.level() + " <gray>(" + status(p) + ") "
-                            + "<click:run_command:'/pets bring " + n + "'><hover:show_text:'Teleport " + n + " to you'><green>[Bring]</green></hover></click> "
-                            + "<click:run_command:'/pets go " + n + "'><hover:show_text:'Teleport to " + n + "'><aqua>[Go]</aqua></hover></click>");
+                    say(player, "lv-bring-go", n, tag, p.level(), status(p), n, n, n, n);
                 }
                 for (Bond b : offline) {
-                    send(player, "<white>" + b.petName() + " <dark_gray>(offline)");
+                    say(player, "offline", b.petName());
                 }
             }
         }
@@ -656,7 +679,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
 
     private boolean denied(Pet p, Player who, CoPerm perm) {
         if (p.allows(who.getUniqueId(), perm)) return false;
-        send(who, "<red>The owner didn't give you that permission (" + perm.key() + ").");
+        say(who, "the-owner-didn-t-give-you", perm.key());
         return true;
     }
 
@@ -683,20 +706,18 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
     private void ping(Player owner, Pet p) {
         Player pet = Bukkit.getPlayer(p.petId);
         if (pet == null) {
-            send(owner, "<gray>They aren't online.");
+            say(owner, "they-aren-t-online");
             return;
         }
         Location here = owner.getLocation();
         Location there = pet.getLocation();
         if (!here.getWorld().equals(there.getWorld())) {
-            send(owner, "<yellow>" + pet.getName() + " is in " + there.getWorld().getName() + " (" + there.getBlockX() + ", "
-                    + there.getBlockY() + ", " + there.getBlockZ() + ").");
+            say(owner, "is-in", pet.getName(), there.getWorld().getName(), there.getBlockX(), there.getBlockY(), there.getBlockZ());
             return;
         }
         double dx = there.getX() - here.getX();
         double dz = there.getZ() - here.getZ();
-        send(owner, "<yellow>" + pet.getName() + " is " + (int) here.distance(there) + " blocks to the " + direction(dx, dz)
-                + " (" + there.getBlockX() + ", " + there.getBlockY() + ", " + there.getBlockZ() + ").");
+        say(owner, "is-blocks-to-the", pet.getName(), (int) here.distance(there), direction(dx, dz), there.getBlockX(), there.getBlockY(), there.getBlockZ());
         owner.setCompassTarget(there);
         pings.put(owner.getUniqueId(), new Ping(p.petId, System.currentTimeMillis() + 8000L));
     }
@@ -725,7 +746,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         if (!pins.containsKey(id)) return true;
         Long until = unlockedUntil.get(id);
         if (until != null && until > System.currentTimeMillis()) return true;
-        send(p, "<red>Your pets are locked. Unlock with /pets pin unlock <pin>");
+        say(p, "your-pets-are-locked-unlock-with");
         return false;
     }
 
@@ -735,21 +756,20 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         long now = System.currentTimeMillis();
         Long out = pinLockedOut.get(id);
         if (out != null && out > now && (what.equals("unlock") || what.equals("clear"))) {
-            send(player, "<red>Too many wrong tries. Wait a few minutes.");
+            say(player, "too-many-wrong-tries-wait-a");
             return;
         }
         switch (what) {
             case "set" -> {
                 if (args.length != 3 || !args[2].matches("\\d{4,8}")) {
-                    send(player, "<yellow>Usage: /pets pin set <4 to 8 digits>");
+                    say(player, "usage-pets-pin-set");
                     return;
                 }
                 if (pins.containsKey(id) && !pinGate(player)) return;
                 String salt = java.util.UUID.randomUUID().toString().substring(0, 8);
                 pins.put(id, salt + ":" + hashPin(salt, args[2]));
                 unlockedUntil.put(id, now + pinUnlockMinutes * 60000L);
-                send(player, "<green>PIN set. Your pets lock again " + pinUnlockMinutes + " minutes after you unlock them. "
-                        + "<gray>(Commands show in the server's command log, so don't reuse a PIN you care about.)");
+                say(player, "pin-set-your-pets-lock-again", pinUnlockMinutes);
                 saveData();
             }
             case "unlock", "clear" -> {
@@ -763,9 +783,9 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                     if (fails >= 5) {
                         pinFails.remove(id);
                         pinLockedOut.put(id, now + 300000L);
-                        send(player, "<red>Wrong PIN. Locked out for 5 minutes.");
+                        say(player, "wrong-pin-locked-out-for-5");
                     } else {
-                        send(player, "<red>Wrong PIN.");
+                        say(player, "wrong-pin");
                     }
                     return;
                 }
@@ -773,18 +793,18 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 if (what.equals("clear")) {
                     pins.remove(id);
                     unlockedUntil.remove(id);
-                    send(player, "<green>PIN removed.");
+                    say(player, "pin-removed");
                     saveData();
                 } else {
                     unlockedUntil.put(id, now + pinUnlockMinutes * 60000L);
-                    send(player, "<green>Unlocked for " + pinUnlockMinutes + " minutes.");
+                    say(player, "unlocked-for-minutes", pinUnlockMinutes);
                 }
             }
             case "lock" -> {
                 unlockedUntil.remove(id);
-                send(player, "<green>Locked.");
+                say(player, "locked");
             }
-            default -> send(player, "<yellow>Usage: /pets pin set <pin> | unlock <pin> | lock | clear <pin>");
+            default -> say(player, "usage-pets-pin-set-unlock-lock");
         }
     }
 
@@ -846,7 +866,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         if (p.giftViewer != null) {
             Player v = Bukkit.getPlayer(p.giftViewer);
             if (v != null && v.getOpenInventory().getTopInventory().getHolder() instanceof GiftBox) {
-                send(viewer, "<gray>Someone else has the gift box open right now.");
+                say(viewer, "someone-else-has-the-gift-box");
                 return;
             }
         }
@@ -872,7 +892,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         p.giftViewer = null;
         Player pet = Bukkit.getPlayer(p.petId);
         if (pet != null && !who.getUniqueId().equals(p.petId) && !p.gifts.isEmpty()) {
-            send(pet, "<light_purple>A gift is waiting for you. Open it with /gifts.");
+            say(pet, "a-gift-is-waiting-for-you");
         }
         log(who.getName() + " gift box of " + nameOf(p.petId) + ": " + p.gifts.size() + " stacks");
         saveData();
@@ -923,13 +943,13 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             AdminMenu.Entry en = am.entries.get(slot);
             if (e.isShiftClick()) {
                 freeByName(en.petName(), null);
-                send(staff, "<green>" + en.petName() + " was released.");
+                say(staff, "was-released", en.petName());
                 log("ADMIN RELEASE " + staff.getName() + " -> " + en.petName());
                 openAdmin(staff, am.page);
             } else {
                 Player target = Bukkit.getPlayer(en.petId());
                 if (target == null) {
-                    send(staff, "<gray>" + en.petName() + " is offline.");
+                    say(staff, "is-offline", en.petName());
                 } else {
                     staff.closeInventory();
                     staff.teleport(target);
@@ -941,12 +961,12 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
     private void handleCallOwner(Player pet) {
         Pet p = pets.get(pet.getUniqueId());
         if (p == null) {
-            send(pet, "<gray>You aren't anyone's pet.");
+            say(pet, "you-aren-t-anyone-s-pet");
             return;
         }
         long now = System.currentTimeMillis();
         if (now - p.lastCall < 10000L) {
-            send(pet, "<gray>Wait a few seconds before calling again.");
+            say(pet, "wait-a-few-seconds-before-calling");
             return;
         }
         p.lastCall = now;
@@ -955,18 +975,16 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         for (UUID u : who) {
             Player boss = Bukkit.getPlayer(u);
             if (boss == null) continue;
-            send(boss, "<gold>" + pet.getName() + " is calling you. "
-                    + "<click:run_command:'/pets go " + pet.getName() + "'><hover:show_text:'Teleport to them'><aqua>[Go to them]</aqua></hover></click> "
-                    + "<click:run_command:'/pets bring " + pet.getName() + "'><hover:show_text:'Teleport them to you'><green>[Bring them]</green></hover></click>");
+            say(boss, "is-calling-you-go-to-them", pet.getName(), pet.getName(), pet.getName());
             boss.playSound(boss.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BELL, 1f, 1.5f);
         }
-        send(pet, "<gray>You called for your owner.");
+        say(pet, "you-called-for-your-owner");
         log("CALL " + pet.getName());
     }
 
     private void handlePetChat(Player sender, String[] args) {
         if (args.length == 0) {
-            send(sender, "<yellow>Usage: /pc <message>  (owners can also use /pc <pet> <message>)");
+            say(sender, "usage-pc-owners-can-also-use");
             return;
         }
         List<Pet> groups = new ArrayList<>();
@@ -984,7 +1002,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             }
         }
         if (groups.isEmpty()) {
-            send(sender, "<gray>You have nobody to talk to.");
+            say(sender, "you-have-nobody-to-talk-to");
             return;
         }
         Component line = MM.deserialize("<dark_purple>[Pet chat] <white>" + sender.getName() + "<gray>: ")
@@ -1039,10 +1057,10 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
     private void addXp(Pet p, Player pet, int xp) {
         int before = p.level();
         p.xp += xp;
-        send(pet, "<gray>+" + xp + " XP");
+        say(pet, "xp", xp);
         if (p.level() > before) {
-            send(pet, "<gold>Level up! You are now level " + p.level() + " (" + p.levelTitle() + ").");
-            notifyControllers(p, "<gold>" + pet.getName() + " reached level " + p.level() + " (" + p.levelTitle() + ").");
+            say(pet, "level-up-you-are-now-level", p.level(), p.levelTitle());
+            sayAll(p, "reached-level", pet.getName(), p.level(), p.levelTitle());
             log("LEVEL " + pet.getName() + " -> " + p.level());
         }
     }
@@ -1064,8 +1082,8 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         }
         for (Task t : finished) {
             p.tasks.remove(t);
-            send(pet, "<green>Task complete: " + t.title() + ".");
-            notifyControllers(p, "<green>" + pet.getName() + " finished the task: " + t.title() + ".");
+            say(pet, "task-complete", t.title());
+            sayAll(p, "finished-the-task", pet.getName(), t.title());
             log("TASK DONE " + pet.getName() + ": " + t.title());
             addXp(p, pet, 10 + Math.min(t.amount, 64) / 2);
         }
@@ -1102,7 +1120,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         Location at = e.getClickedBlock().getLocation();
         boolean first = a == Action.LEFT_CLICK_BLOCK;
         sel[first ? 0 : 1] = at;
-        send(pl, "<green>Corner " + (first ? 1 : 2) + " set (" + at.getBlockX() + ", " + at.getBlockZ() + ").");
+        say(pl, "corner-set", (first ? 1 : 2), at.getBlockX(), at.getBlockZ());
         if (sel[0] != null && sel[1] != null) {
             Region rg = Region.of(sel[0], sel[1]);
             send(pl, rg == null ? "<red>The corners are in different worlds."
@@ -1156,7 +1174,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             return;
         }
         if (args.length == 0) {
-            send(player, "<yellow>Usage: /leash <player>");
+            say(player, "usage-leash");
             return;
         }
         String sub = args[0].toLowerCase();
@@ -1165,21 +1183,21 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             Request r = requests.get(player.getUniqueId());
             if (master == null || r == null || !r.masterId().equals(master.getUniqueId())
                     || r.expiresAt() < System.currentTimeMillis()) {
-                send(player, "<red>No open request from that player.");
+                say(player, "no-open-request-from-that-player");
                 return;
             }
             requests.remove(player.getUniqueId());
             if (sub.equals("accept")) {
                 startLeash(master, player);
             } else {
-                send(player, "<gray>You declined.");
-                send(master, "<red>" + player.getName() + " declined your request.");
+                say(player, "you-declined");
+                say(master, "declined-your-request", player.getName());
             }
             return;
         }
         Player target = Bukkit.getPlayerExact(args[0]);
         if (target == null) {
-            send(player, "<red>Player not found.");
+            say(player, "player-not-found");
             return;
         }
         requestLeash(player, target);
@@ -1194,7 +1212,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         if (asPet != null || waiting != null) {
             if (!allowSelfRelease) {
                 String owner = asPet != null ? nameOf(asPet.masterId) : waiting.masterName();
-                send(player, "<red>Only " + owner + " can disown you.");
+                say(player, "only-can-disown-you", owner);
                 return;
             }
             if (asPet != null) {
@@ -1202,7 +1220,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             } else {
                 dormant.remove(me);
                 saveData();
-                send(player, "<green>You're free.");
+                say(player, "you-re-free");
             }
             return;
         }
@@ -1210,7 +1228,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         // Staff can free anyone by name
         if (args.length >= 1 && player.hasPermission("playerleash.admin")) {
             if (freeByName(args[0], null) != 0) {
-                send(player, "<gray>Freed " + args[0] + ".");
+                say(player, "freed", args[0]);
                 return;
             }
         }
@@ -1219,21 +1237,21 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         List<Pet> mine = petsOf(me);
         List<Bond> waitingMine = dormantOf(me);
         if (mine.isEmpty() && waitingMine.isEmpty()) {
-            send(player, "<red>You have no pets.");
+            say(player, "you-have-no-pets");
             return;
         }
         if (args.length == 0) {
             for (Pet p : mine) release(p, true);
             for (Bond b : waitingMine) {
                 dormant.remove(b.petId());
-                send(player, "<gray>" + b.petName() + " is no longer your pet.");
+                say(player, "is-no-longer-your-pet", b.petName());
             }
             saveData();
             return;
         }
         int result = freeByName(args[0], me);
-        if (result == 0) send(player, "<red>That player isn't your pet.");
-        else if (result == 2) send(player, "<gray>" + args[0] + " is no longer your pet.");
+        if (result == 0) say(player, "that-player-isn-t-your-pet");
+        else if (result == 2) say(player, "is-no-longer-your-pet", args[0]);
     }
 
     // ------------------------------------------------------- leash lifecycle
@@ -1257,7 +1275,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
     private void requestLeash(Player master, Player target) {
         if (!master.hasPermission("playerleash.use")) return;
         if (master.equals(target)) {
-            send(master, "<red>You can't do that to yourself.");
+            say(master, "you-can-t-do-that-to");
             return;
         }
         if (master.hasPermission("playerleash.force") || master.isOp()) {
@@ -1266,31 +1284,29 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         }
         requests.put(target.getUniqueId(),
                 new Request(master.getUniqueId(), System.currentTimeMillis() + timeoutSeconds * 1000L));
-        send(master, "<gray>Asked <white>" + target.getName() + "<gray> if you can leash them.");
+        say(master, "asked-if-you-can-leash-them", target.getName());
         String n = master.getName();
-        send(target, "<gold>" + n + " wants to put you on a leash. "
-                + "<click:run_command:'/leash accept " + n + "'><hover:show_text:'Accept'><green>[Accept]</green></hover></click> "
-                + "<click:run_command:'/leash decline " + n + "'><hover:show_text:'Decline'><red>[Decline]</red></hover></click>");
+        say(target, "wants-to-put-you-on-a", n, n, n);
     }
 
     private void startLeash(Player master, Player target) {
         if (!master.isOnline() || !target.isOnline()) return;
         if (isPet(master.getUniqueId())) {
-            send(master, "<red>You're on a leash yourself.");
+            say(master, "you-re-on-a-leash-yourself");
             return;
         }
         if (isPet(target.getUniqueId()) || isOwner(target.getUniqueId())) {
-            send(master, "<red>That player is already part of a leash.");
+            say(master, "that-player-is-already-part-of");
             return;
         }
         if (maxPets > 0 && ownedCount(master.getUniqueId()) >= maxPets) {
-            send(master, "<red>You already have the maximum number of pets.");
+            say(master, "you-already-have-the-maximum-number");
             return;
         }
         if (!master.getWorld().equals(target.getWorld())
                 || master.getLocation().distanceSquared(target.getLocation()) > 64) {
-            send(master, "<red>You need to be closer to " + target.getName() + ".");
-            send(target, "<red>You need to be closer to " + master.getName() + ".");
+            say(master, "you-need-to-be-closer-to", target.getName());
+            say(target, "you-need-to-be-closer-to", master.getName());
             return;
         }
 
@@ -1298,12 +1314,12 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         try {
             pet.anchor = spawnAnchor(neck(target));
         } catch (Exception ex) {
-            send(master, "<red>Couldn't create the leash here.");
+            say(master, "couldn-t-create-the-leash-here");
             return;
         }
         if (!pet.anchor.setLeashHolder(master)) {
             pet.anchor.remove();
-            send(master, "<red>Couldn't attach the leash.");
+            say(master, "couldn-t-attach-the-leash");
             return;
         }
         pets.put(target.getUniqueId(), pet);
@@ -1316,7 +1332,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         saveData();
         log("LEASH " + master.getName() + " -> " + target.getName());
         giveRemote(master);
-        send(master, "<green>" + target.getName() + " is now on your leash. Use the compass (Pet Controller) to command them.");
+        say(master, "is-now-on-your-leash-use", target.getName());
         send(target, allowSelfRelease
                 ? "<yellow>You're on " + master.getName() + "'s leash. Type <white>/unleash<yellow> any time to free yourself."
                 : "<yellow>You're on " + master.getName() + "'s leash. Only they can disown you.");
@@ -1375,8 +1391,8 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         Player master = Bukkit.getPlayer(p.masterId);
         Player pet = Bukkit.getPlayer(p.petId);
         if (notify) {
-            if (pet != null) send(pet, "<green>You're free.");
-            if (master != null && pet != null) send(master, "<gray>" + pet.getName() + " is no longer your pet.");
+            if (pet != null) say(pet, "you-re-free");
+            if (master != null && pet != null) say(master, "is-no-longer-your-pet", pet.getName());
         }
         if (master != null && petsOf(p.masterId).isEmpty()) {
             removeRemotes(master);
@@ -1507,10 +1523,10 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                     gp.coPerms.remove(g.getKey());
                     Player gone = Bukkit.getPlayer(g.getKey());
                     if (gone != null) {
-                        send(gone, "<gray>Your guest pass for " + nameOf(gp.petId) + " ended.");
+                        say(gone, "your-guest-pass-for-ended", nameOf(gp.petId));
                         if (controlled(g.getKey()).isEmpty()) removeRemotes(gone);
                     }
-                    notifyControllers(gp, "<gray>" + nameOf(g.getKey()) + "'s guest pass for " + nameOf(gp.petId) + " ended.");
+                    sayAll(gp, "s-guest-pass-for-ended", nameOf(g.getKey()), nameOf(gp.petId));
                     saveData();
                 }
             }
@@ -1612,7 +1628,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 int limit = Pet.ALERT_DIST[p.alertIdx];
                 if (far > limit && !p.alerted) {
                     p.alerted = true;
-                    notifyControllers(p, "<red>" + pet.getName() + " is " + (int) far + " blocks away.");
+                    sayAll(p, "is-blocks-away", pet.getName(), (int) far);
                 } else if (far <= limit - 5) {
                     p.alerted = false;
                 }
@@ -1621,7 +1637,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             if (p.autoSitIdx > 0 && !p.sitting && p.cage == null && !p.carried && !pet.isInsideVehicle()
                     && tickCount - p.lastMoveTick >= Pet.AUTOSIT_SECS[p.autoSitIdx] * 20L) {
                 p.sitting = true;
-                send(pet, "<gray>You sat down after standing still.");
+                say(pet, "you-sat-down-after-standing-still");
             }
 
             // Task progress on the action bar.
@@ -1819,7 +1835,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         if (!pinGate(master)) return;
         List<Pet> mine = controlled(master.getUniqueId());
         if (mine.isEmpty()) {
-            send(master, "<red>You have no pets.");
+            say(master, "you-have-no-pets");
             return;
         }
         if (mine.size() == 1) openControl(master, mine.get(0));
@@ -1885,7 +1901,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 Player pet = Bukkit.getPlayer(p.petId);
                 if (pet == null || !pet.getWorld().equals(fence.getWorld())) continue;
                 if (pet.getLocation().distanceSquared(fence.getLocation().add(0.5, 0.5, 0.5)) > 64) {
-                    send(player, "<red>" + pet.getName() + " is too far from that fence.");
+                    say(player, "is-too-far-from-that-fence", pet.getName());
                     continue;
                 }
                 p.hitch = getOrCreateHitch(fence);
@@ -2210,8 +2226,8 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         pets.put(b.petId(), pet);
         if (pet.leashed) relink(pet);
         giveRemote(master);
-        send(master, "<green>" + target.getName() + " is on your leash again.");
-        send(target, "<yellow>You're back on " + master.getName() + "'s leash.");
+        say(master, "is-on-your-leash-again", target.getName());
+        say(target, "you-re-back-on-s-leash", master.getName());
         log("ACTIVE " + master.getName() + " -> " + target.getName());
         saveData();
     }
@@ -2235,7 +2251,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 }
             }
             saveData();
-            if (pet != null) send(pet, "<green>You're free.");
+            if (pet != null) say(pet, "you-re-free");
             return 2;
         }
         return 0;
@@ -2270,14 +2286,14 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             }
             setFree(p, true);
             p.cage = Cage.build(pet.getLocation(), p.cageSize, Pet.CAGE_MATERIALS[p.cageMat]);
-            send(master, "<green>" + pet.getName() + " is locked in a cage.");
-            send(pet, "<yellow>You were put in a cage. You can still use commands, but you can't get out.");
+            say(master, "is-locked-in-a-cage", pet.getName());
+            say(pet, "you-were-put-in-a-cage");
         } else {
             p.cage.restore();
             p.cage = null;
             if (!p.freeWill && p.wasLeashed) setFree(p, false);
-            send(master, "<green>" + pet.getName() + "'s cage is open.");
-            send(pet, "<green>The cage is open.");
+            say(master, "s-cage-is-open", pet.getName());
+            say(pet, "the-cage-is-open");
         }
     }
 
@@ -2327,13 +2343,13 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         if (p == null) return;
         if (p.cage != null) {
             e.setCancelled(true);
-            send(e.getPlayer(), "<red>You can't teleport out of the cage.");
+            say(e.getPlayer(), "you-can-t-teleport-out-of");
             return;
         }
         if (p.regionOn && p.region != null && e.getTo() != null && !p.region.contains(e.getTo())) {
             e.setCancelled(true);
             if (e.getCause() != PlayerTeleportEvent.TeleportCause.PLUGIN) {
-                send(e.getPlayer(), "<red>That is outside the area you're allowed in.");
+                say(e.getPlayer(), "that-is-outside-the-area-you");
             }
         }
     }
@@ -2498,7 +2514,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             }
             case PetMenu.SLOT_CARRY -> {
                 if (!master.getUniqueId().equals(p.masterId)) {
-                    send(master, "<gray>Only the main owner can carry them.");
+                    say(master, "only-the-main-owner-can-carry");
                     return;
                 }
                 if (p.carried) {
@@ -2507,9 +2523,9 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 } else if (master.getPassengers().isEmpty() && !master.isInsideVehicle()) {
                     p.sitting = false;
                     p.carried = master.addPassenger(pet);
-                    if (!p.carried) send(master, "<red>You can't carry them right now.");
+                    if (!p.carried) say(master, "you-can-t-carry-them-right");
                 } else {
-                    send(master, "<red>You can only carry one, and not while riding.");
+                    say(master, "you-can-only-carry-one-and");
                 }
                 openControl(master, p);
             }
@@ -2552,7 +2568,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             }
             case PetMenu.SLOT_GOHOME -> {
                 if (p.home == null) {
-                    send(master, "<red>Set a home bed first.");
+                    say(master, "set-a-home-bed-first");
                 } else {
                     p.sitting = false;
                     p.comeUntil = 0;
@@ -2599,7 +2615,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                     Region rg = sel == null ? null : Region.of(sel[0], sel[1]);
                     if (rg == null) {
                         giveWand(master);
-                        send(master, "<yellow>Mark the border first: left-click one corner and right-click the opposite corner with the stick, then press Region lock again.");
+                        say(master, "mark-the-border-first-left-click");
                         master.closeInventory();
                         return;
                     }
@@ -2649,7 +2665,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             }
             case PetMenu.SLOT_RELEASE -> {
                 if (!master.getUniqueId().equals(p.masterId)) {
-                    send(master, "<gray>Only the main owner can disown.");
+                    say(master, "only-the-main-owner-can-disown");
                     return;
                 }
                 master.closeInventory();
@@ -2700,7 +2716,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                     if (p.cage != null && target != null) rebuildCage(target, p);
                     n++;
                 }
-                send(pl, "<green>Applied to " + n + " pet" + (n == 1 ? "" : "s") + ".");
+                say(pl, "applied-to-pet", n, (n == 1 ? "" : "s"));
                 log(pl.getName() + " applied their setup to " + n + " pets");
             }
             default -> { return; }
