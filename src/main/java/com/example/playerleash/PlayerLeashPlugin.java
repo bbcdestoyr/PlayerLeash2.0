@@ -691,7 +691,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             case PetMenu.SLOT_CAGE, PetMenu.SLOT_CAGE_SIZE, PetMenu.SLOT_CAGE_MAT -> CoPerm.CAGE;
             case PetMenu.SLOT_CUFFS, PetMenu.SLOT_CUFF_FX -> CoPerm.CUFFS;
             case PetMenu.SLOT_NOBREAK, PetMenu.SLOT_NOATTACK, PetMenu.SLOT_BLIND -> CoPerm.LOCKS;
-            case PetMenu.SLOT_DRESS, PetMenu.SLOT_ROPE, PetMenu.SLOT_BELL, PetMenu.SLOT_MARKER -> CoPerm.LOOKS;
+            case PetMenu.SLOT_DRESS, PetMenu.SLOT_BELL, PetMenu.SLOT_MARKER -> CoPerm.LOOKS;
             case PetMenu.SLOT_INVENTORY, PetMenu.SLOT_GIFT, PetMenu.SLOT_TASK -> CoPerm.ITEMS;
             default -> null;
         };
@@ -1154,7 +1154,6 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             case PetMenu.SLOT_BLIND -> "blindfold";
             case PetMenu.SLOT_REGION -> "region lock";
             case PetMenu.SLOT_TASK -> "task";
-            case PetMenu.SLOT_ROPE -> "rope style";
             case PetMenu.SLOT_AUTOSIT -> "auto-sit";
             case PetMenu.SLOT_MARKER -> "marker";
             case PetMenu.SLOT_PING -> "find";
@@ -1328,7 +1327,6 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         pet.dressOn = dressByDefault;
         Pet starter = defaults.get(master.getUniqueId());
         if (starter != null) pet.copySettingsFrom(starter);
-        if (pet.ropeStyle != 0) relink(pet);
         saveData();
         log("LEASH " + master.getName() + " -> " + target.getName());
         giveRemote(master);
@@ -1468,7 +1466,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         }
         ensureAnchor(p, pet);
         p.anchor.teleport(neck(pet));
-        p.anchor.setLeashHolder(p.ropeStyle == 0 ? holder : null);
+        p.anchor.setLeashHolder(holder);
     }
 
     /** free = true takes the rope off completely: no pull, no distance limit. */
@@ -1724,8 +1722,7 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
             p.anchor.teleport(neck(pet));
 
             if (p.hitch != null && !p.hitch.isValid()) p.hitch = null;
-            if (p.ropeStyle == 0 && !p.anchor.isLeashed()) relink(p);
-            if (p.ropeStyle != 0) drawRope(p, master, pet);
+            if (!p.anchor.isLeashed()) relink(p);
 
             Location target = (p.hitch != null ? p.hitch : master).getLocation();
             if (!pet.getWorld().equals(target.getWorld())) {
@@ -1751,41 +1748,6 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                     if (pet.isOnGround() && target.getY() - pet.getLocation().getY() > 0.6) vy = 0.42;
                     v.setY(vy);
                     pet.setVelocity(v);
-                }
-            }
-        }
-    }
-
-    /** Draws the particle rope for the non-vanilla styles. */
-    private void drawRope(Pet p, Player master, Player pet) {
-        if (tickCount % 2 != 0) return;
-        Location a = p.hitch != null && p.hitch.isValid() ? p.hitch.getLocation().add(0, 0.3, 0) : master.getLocation().add(0, 1.0, 0);
-        Location b = neck(pet);
-        if (a.getWorld() == null || !a.getWorld().equals(b.getWorld())) return;
-        double len = a.distance(b);
-        if (len < 0.3) return;
-        int n = Math.max(2, (int) (len / 0.3));
-        Vector step = b.toVector().subtract(a.toVector()).multiply(1.0 / n);
-        for (int i = 0; i <= n; i++) {
-            Location l = a.clone().add(step.clone().multiply(i));
-            l.add(0, -0.25 * Math.sin(Math.PI * i / n) * Math.min(1.0, len / 4.0), 0);
-            switch (p.ropeStyle) {
-                case 8 -> {
-                    if (i % 3 == 0) l.getWorld().spawnParticle(org.bukkit.Particle.HEART, l, 1, 0, 0, 0, 0);
-                }
-                case 9 -> {
-                    if (i % 2 == 0) l.getWorld().spawnParticle(org.bukkit.Particle.END_ROD, l, 1, 0, 0, 0, 0);
-                }
-                default -> {
-                    org.bukkit.Color c;
-                    if (p.ropeStyle == 7) {
-                        int rgb = java.awt.Color.HSBtoRGB(((i * 0.05f) + tickCount * 0.01f) % 1f, 0.8f, 1f);
-                        c = org.bukkit.Color.fromRGB(rgb & 0xFFFFFF);
-                    } else {
-                        int[] palette = {0, 0xFF69B4, 0xE02020, 0x3060F0, 0x9040D0, 0xF0C020, 0x30C040};
-                        c = org.bukkit.Color.fromRGB(palette[p.ropeStyle]);
-                    }
-                    l.getWorld().spawnParticle(org.bukkit.Particle.DUST, l, 1, 0, 0, 0, 0, new org.bukkit.Particle.DustOptions(c, 1.1f));
                 }
             }
         }
@@ -2598,11 +2560,6 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
                 p.alerted = false;
                 openControl(master, p);
             }
-            case PetMenu.SLOT_ROPE -> {
-                p.ropeStyle = (p.ropeStyle + 1) % Pet.ROPE_NAMES.length;
-                if (p.leashed) relink(p);
-                openControl(master, p);
-            }
             case PetMenu.SLOT_TASK -> {
                 p.tasks.clear();
                 openControl(master, p);
@@ -2688,7 +2645,6 @@ public final class PlayerLeashPlugin extends JavaPlugin implements Listener {
         switch (e.getSlot()) {
             case SettingsMenu.LEASH -> d.leashLevel = (d.leashLevel + 1) % Pet.LEASH_NAMES.length;
             case SettingsMenu.SPEED -> d.speedLevel = (d.speedLevel + 1) % Pet.SPEED_NAMES.length;
-            case SettingsMenu.ROPE -> d.ropeStyle = (d.ropeStyle + 1) % Pet.ROPE_NAMES.length;
             case SettingsMenu.CAGE_SIZE -> {
                 int idx = 0;
                 for (int i = 0; i < Pet.CAGE_SIZES.length; i++) if (Pet.CAGE_SIZES[i] == d.cageSize) idx = i;
